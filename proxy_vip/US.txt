@@ -1,2 +1,5 @@
-http://NYx:NYx@cdn.sasadism.info:20888
-http://NYx:NYx@cdn.sasadism.info:32046
+socks5://mxuw9csu:0ztp752u0xxn@one-us.zeus-prx.tokenized.name:4121
+socks5://3br04t7y:ugt4gj6tnq52@three-us.zeus-prx.tokenized.name:4121
+http://NYx:NYx@mew.xodam.tech:19842
+http://NYx:NYx@mew.xodam.tech:40822
+http://NYx:NYx@mew.xodam.tech:37169
