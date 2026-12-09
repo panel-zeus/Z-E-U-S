@@ -1,6 +1,6 @@
 <p align="center">
   🇬🇧 <a href="README.md">English</a> &nbsp;|&nbsp;
-  🇮🇷 <a href="README.fa.md">فارسی</a>
+  <a href="README.fa.md">فارسی</a> 🇮🇷 
 </p>
 
 <div align="center">
