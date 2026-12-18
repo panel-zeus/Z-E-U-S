@@ -2051,6 +2051,15 @@ const Router = {
 		}
 		return null;
 	},
+	isPagesPlacementMatched(savedPlacement, expectedRegion) {
+		const target = String(expectedRegion || "").trim().toLowerCase();
+		if (!target) return true;
+		const extracted = this.extractPagesPlacement(savedPlacement);
+		if (target === "off" || target === "none") {
+			return extracted === "off" || extracted === null;
+		}
+		return extracted === target;
+	},
 	async findPagesProject(accountId, projectHint, hostname, cfHeaders) {
 		if (projectHint) {
 			try {
@@ -2100,34 +2109,34 @@ const Router = {
 	},
 	buildPagesPatchBody(currentConfigs, placementConfig) {
 		const configs = currentConfigs || {};
-		const prodConfig = Object.assign({}, configs.production || {});
-		const prevConfig = Object.assign({}, configs.preview || {});
-		const baseFlags = Array.isArray(prodConfig.compatibility_flags) ? [...prodConfig.compatibility_flags] : [];
+		const prevProd = configs.production || {};
+		const baseFlags = Array.isArray(prevProd.compatibility_flags) ? [...prevProd.compatibility_flags] : [];
 		if (!baseFlags.includes("nodejs_compat")) baseFlags.push("nodejs_compat");
 		if (!baseFlags.includes("allow_eval_during_startup")) baseFlags.push("allow_eval_during_startup");
-		prodConfig.compatibility_date = prodConfig.compatibility_date || "2026-07-10";
-		prodConfig.compatibility_flags = baseFlags;
-		if (placementConfig) {
+		const prodConfig = {
+			compatibility_date: prevProd.compatibility_date || "2026-07-10",
+			compatibility_flags: baseFlags
+		};
+		if (prevProd.d1_databases) prodConfig.d1_databases = prevProd.d1_databases;
+		if (placementConfig !== null && placementConfig !== undefined) {
 			prodConfig.placement = placementConfig;
-			prevConfig.placement = placementConfig;
 		}
-		// Masked secret env_vars returned by GET cannot be sent back verbatim to PATCH.
-		delete prodConfig.env_vars;
-		delete prevConfig.env_vars;
 		return {
 			deployment_configs: {
-				production: prodConfig,
-				preview: prevConfig
+				production: prodConfig
 			}
 		};
 	},
-	async patchPagesProjectConfig(accountId, projectName, currentConfigs, placementConfig, cfHeaders) {
+	async patchPagesProjectConfig(accountId, projectName, currentConfigs, placementConfig, cfHeaders, expectedRegion = null) {
 		const sendPatch = (bodyObj) => fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}`, {
 			method: "PATCH",
 			headers: { ...cfHeaders, "Content-Type": "application/json" },
 			body: JSON.stringify(bodyObj)
 		});
-		const extractCfErr = async (res) => {
+		const extractCfErr = async (res, parsedData = null) => {
+			if (parsedData && Array.isArray(parsedData.errors) && parsedData.errors.length > 0) {
+				return parsedData.errors[0].message;
+			}
 			const errText = await res.text().catch(() => "");
 			try {
 				const parsed = JSON.parse(errText);
@@ -2135,29 +2144,74 @@ const Router = {
 			} catch (e) { }
 			return errText.substring(0, 150) || ("HTTP " + res.status);
 		};
-		let patchRes = await sendPatch(this.buildPagesPatchBody(currentConfigs, placementConfig));
-		if (patchRes.ok) return;
-		if (placementConfig && placementConfig.region) {
-			patchRes = await sendPatch(this.buildPagesPatchBody(currentConfigs, { mode: "targeted", region: placementConfig.region }));
-			if (patchRes.ok) return;
-		}
-		const minimalBody = {
-			deployment_configs: {
-				production: {
-					compatibility_date: currentConfigs?.production?.compatibility_date || "2026-07-10",
-					compatibility_flags: ["nodejs_compat", "allow_eval_during_startup"],
-					...(placementConfig ? { placement: placementConfig } : {})
-				},
-				...(placementConfig ? { preview: { placement: placementConfig } } : {})
+		const verifyPatch = async (res, targetExpected) => {
+			const parsedData = await res.json().catch(() => ({}));
+			const ok = res.ok && parsedData.success !== false;
+			if (!ok) {
+				const errMsg = await extractCfErr(res, parsedData);
+				return { ok: false, errMsg };
 			}
+			if (!targetExpected) return { ok: true, result: parsedData.result };
+			const savedPlacement = parsedData?.result?.deployment_configs?.production?.placement;
+			if (this.isPagesPlacementMatched(savedPlacement, targetExpected)) {
+				return { ok: true, result: parsedData.result };
+			}
+			return {
+				ok: false,
+				silentDrop: true,
+				errMsg: "کلودفلر مقدار ارسالی را نادیده گرفت و ریجن در داشبورد به حالت پیش‌فرض برگشت."
+			};
 		};
-		patchRes = await sendPatch(minimalBody);
-		if (patchRes.ok) return;
-		const cfErrorMsg = await extractCfErr(patchRes);
-		if (placementConfig && placementConfig.region) {
-			throw new Error("خطای کلودفلر در تنظیم ریجن پیجز (ممکن است این اکانت روی Pages فقط Smart/Off را پشتیبانی کند): " + cfErrorMsg);
+
+		const normalizedTarget = expectedRegion
+			? String(expectedRegion).trim().toLowerCase()
+			: (placementConfig && typeof placementConfig === "object"
+				? (Object.keys(placementConfig).length === 0 ? "off" : this.extractPagesPlacement(placementConfig))
+				: null);
+
+		if (!normalizedTarget) {
+			const res = await sendPatch(this.buildPagesPatchBody(currentConfigs, placementConfig));
+			const check = await verifyPatch(res, null);
+			if (check.ok) return check.result;
+			throw new Error("خطای کلودفلر در تنظیم پیکربندی پیجز: " + check.errMsg);
 		}
-		throw new Error("خطای کلودفلر در تنظیم ریجن پیجز: " + cfErrorMsg);
+
+		let candidates = [];
+		if (normalizedTarget === "off" || normalizedTarget === "none") {
+			candidates = [{}, { mode: "off" }];
+		} else if (normalizedTarget === "smart") {
+			candidates = [{ mode: "smart" }];
+		} else {
+			candidates = [
+				{ mode: "targeted", target: [{ region: normalizedTarget }] },
+				{ mode: "targeted", region: normalizedTarget },
+				{ region: normalizedTarget }
+			];
+		}
+
+		let lastErr = "";
+		for (const cand of candidates) {
+			// Try exact partial payload first (matching Cloudflare Dashboard PATCH)
+			const res2 = await sendPatch({
+				deployment_configs: {
+					production: { placement: cand }
+				}
+			});
+			const check2 = await verifyPatch(res2, normalizedTarget);
+			if (check2.ok) return check2.result;
+			lastErr = check2.errMsg || lastErr;
+
+			const res1 = await sendPatch(this.buildPagesPatchBody(currentConfigs, cand));
+			const check1 = await verifyPatch(res1, normalizedTarget);
+			if (check1.ok) return check1.result;
+			lastErr = check1.errMsg || lastErr;
+		}
+
+		const isExplicitRegion = normalizedTarget !== "smart" && normalizedTarget !== "off" && normalizedTarget !== "none";
+		if (isExplicitRegion) {
+			throw new Error("خطای کلودفلر در تنظیم ریجن پیجز (ممکن است این اکانت روی Pages فقط Smart/Off را پشتیبانی کند یا فرمت رد شده باشد): " + lastErr);
+		}
+		throw new Error("خطای کلودفلر در تنظیم ریجن پیجز: " + lastErr);
 	},
 	async deployPagesWorkerArtifact(accountId, projectName, currentToken, cfHeaders, codeStr, projectResult) {
 		let finalCode = codeStr;
@@ -2590,7 +2644,7 @@ const Router = {
 					} else if (targetRegion === "smart") {
 						placementConfig = { mode: "smart" };
 					} else if (targetRegion) {
-						placementConfig = { region: targetRegion };
+						placementConfig = { mode: "targeted", target: [{ region: targetRegion }] };
 					}
 					const foundProj = await this.findPagesProject(currentAccountId, projHint, hostname, cfHeaders);
 					if (!foundProj) {
@@ -2598,8 +2652,14 @@ const Router = {
 					}
 					const projectName = foundProj.projectName;
 					const currentConfigs = foundProj.result?.deployment_configs || {};
-					await this.patchPagesProjectConfig(currentAccountId, projectName, currentConfigs, placementConfig, cfHeaders);
+					await this.patchPagesProjectConfig(currentAccountId, projectName, currentConfigs, placementConfig, cfHeaders, targetRegion);
 					await this.deployPagesWorkerArtifact(currentAccountId, projectName, currentToken, cfHeaders, null, foundProj.result);
+					try {
+						const verifyProj = await this.findPagesProject(currentAccountId, projectName, hostname, cfHeaders);
+						if (verifyProj?.result?.deployment_configs && !this.isPagesPlacementMatched(verifyProj.result.deployment_configs.production?.placement, targetRegion)) {
+							await this.patchPagesProjectConfig(currentAccountId, projectName, verifyProj.result.deployment_configs, placementConfig, cfHeaders, targetRegion);
+						}
+					} catch (e) { }
 					await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('worker_placement', ?)").bind(targetRegion).run();
 					if (body.iso !== undefined) { await env.DB.prepare("UPDATE users SET user_proxy_iata = ? WHERE enable_direct IS NULL OR enable_direct != 0").bind(body.iso || null).run(); }
 					return new Response(JSON.stringify({ success: true, placement: targetRegion }), { headers: { "Content-Type": "application/json" } });
@@ -2711,10 +2771,14 @@ const Router = {
 				}
 				if (bodyToken) { await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('cf_token', ?)").bind(currentToken).run(); }
 				let placement = "smart";
+				let cfPlacementResolved = false;
 				if (isPages) {
 					const foundProj = await this.findPagesProject(currentAccountId, scriptName, hostname, cfHeaders);
-					const extracted = this.extractPagesPlacement(foundProj?.result?.deployment_configs?.production?.placement);
-					if (extracted) placement = extracted;
+					if (foundProj && foundProj.result) {
+						cfPlacementResolved = true;
+						const extracted = this.extractPagesPlacement(foundProj.result.deployment_configs?.production?.placement);
+						placement = extracted || "off";
+					}
 				} else {
 					const serviceRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/services/${scriptName}`, {
 						method: 'GET',
@@ -2723,17 +2787,9 @@ const Router = {
 					if (serviceRes.ok) {
 						const serviceData = await serviceRes.json().catch(() => ({}));
 						if (serviceData.success && serviceData.result && serviceData.result.default_environment && serviceData.result.default_environment.script) {
+							cfPlacementResolved = true;
 							const p = serviceData.result.default_environment.script.placement;
-							if (p) {
-								const mode = (p.mode || "").toLowerCase();
-								if (mode === "smart" || mode === "off") {
-									placement = mode;
-								} else if (mode === "targeted") {
-									if (p.target && Array.isArray(p.target) && p.target.length > 0 && p.target[0].region) {
-										placement = p.target[0].region.toLowerCase();
-									} else { placement = "targeted"; }
-								}
-							}
+							placement = this.extractPagesPlacement(p) || "off";
 						}
 					} else {
 						const settingsRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${scriptName}/settings`, {
@@ -2742,20 +2798,24 @@ const Router = {
 						});
 						if (settingsRes.ok) {
 							const settingsData = await settingsRes.json().catch(() => ({}));
-							if (settingsData.success && settingsData.result && settingsData.result.placement) {
-								const extracted = this.extractPagesPlacement(settingsData.result.placement);
-								if (extracted) placement = extracted;
+							if (settingsData.success && settingsData.result) {
+								cfPlacementResolved = true;
+								placement = this.extractPagesPlacement(settingsData.result.placement) || "off";
 							}
 						} else {
 							const foundProj = await this.findPagesProject(currentAccountId, scriptName, hostname, cfHeaders);
-							const extracted = this.extractPagesPlacement(foundProj?.result?.deployment_configs?.production?.placement);
-							if (extracted) placement = extracted;
+							if (foundProj && foundProj.result) {
+								cfPlacementResolved = true;
+								placement = this.extractPagesPlacement(foundProj.result.deployment_configs?.production?.placement) || "off";
+							}
 						}
 					}
 				}
 				const dbSavedRow = await env.DB.prepare("SELECT value FROM settings WHERE key = 'worker_placement'").first();
 				const dbSavedPlacement = dbSavedRow && dbSavedRow.value ? dbSavedRow.value.trim().toLowerCase() : null;
-				if (placement && placement !== "smart" && placement !== "targeted") {
+				if (cfPlacementResolved && placement && placement !== "targeted") {
+					await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('worker_placement', ?)").bind(placement).run();
+				} else if (placement && placement !== "smart" && placement !== "targeted") {
 					await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('worker_placement', ?)").bind(placement).run();
 				} else if (dbSavedPlacement && dbSavedPlacement !== "smart" && dbSavedPlacement !== "off") {
 					placement = dbSavedPlacement;
