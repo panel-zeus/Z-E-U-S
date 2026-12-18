@@ -1859,6 +1859,8 @@ const Router = {
 	},
 	async handlePanel(request, env) {
 		const hasPassword = await DbService.getPanelPassword(env.DB);
+		const reqUrl = new URL(request.url);
+		const forceRecovery = reqUrl.searchParams.get("recovery") === "1";
 		let gfxSetting = 'false';
 		let themeSetting = 'dark';
 		try {
@@ -1870,9 +1872,16 @@ const Router = {
 		if (!hasPassword) {
 			return new Response(HTML_TEMPLATES.setup.replace(/\/\*\{\{GFX_SETTING\}\}\*\//g, gfxSetting).replace(/\/\*\{\{THEME_SETTING\}\}\*\//g, themeSetting), { headers: { "Content-Type": "text/html; charset=utf-8" }, });
 		}
-		const authorized = await DbService.verifyApiAuth(request, env);
+		const authorized = forceRecovery ? false : await DbService.verifyApiAuth(request, env);
 		if (!authorized) {
-			return new Response(HTML_TEMPLATES.login.replace(/\/\*\{\{GFX_SETTING\}\}\*\//g, gfxSetting).replace(/\/\*\{\{THEME_SETTING\}\}\*\//g, themeSetting), { headers: { "Content-Type": "text/html; charset=utf-8" }, });
+			return new Response(HTML_TEMPLATES.login.replace(/\/\*\{\{GFX_SETTING\}\}\*\//g, gfxSetting).replace(/\/\*\{\{THEME_SETTING\}\}\*\//g, themeSetting), {
+				headers: {
+					"Content-Type": "text/html; charset=utf-8",
+					"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+					Pragma: "no-cache",
+					Expires: "0",
+				},
+			});
 		}
 		const subRelayOrigin = (await getSubRelayOrigin()).replace(/'/g, "");
 		return new Response(HTML_TEMPLATES.panel.replace(/\/\*\{\{GFX_SETTING\}\}\*\//g, gfxSetting).replace(/\/\*\{\{THEME_SETTING\}\}\*\//g, themeSetting).replace(/\/\*\{\{SUB_RELAY_ORIGIN\}\}\*\//g, subRelayOrigin), {
@@ -2014,6 +2023,201 @@ const Router = {
 			return new Response("Error: " + err.message, { status: 500 });
 		}
 	},
+	detectPanelPlatform(env, url) {
+		const hostname = String(url?.hostname || "").toLowerCase();
+		const isPages = Boolean(env.IS_PAGES === "true" || env.CF_PAGES || env.CF_PAGES_URL || env.CF_PAGES_BRANCH || hostname.endsWith(".pages.dev"));
+		let scriptName = "";
+		if (env.WORKER_NAME) scriptName = env.WORKER_NAME;
+		else if (env.CF_PAGES_PROJECT_NAME) scriptName = env.CF_PAGES_PROJECT_NAME;
+		else {
+			const parts = hostname.split(".");
+			if (parts.length >= 3 && parts[parts.length - 2] === "pages" && parts[parts.length - 1] === "dev") {
+				scriptName = parts[parts.length - 3];
+			} else {
+				scriptName = parts[0] || "";
+			}
+		}
+		return { isPages, scriptName, hostname };
+	},
+	extractPagesPlacement(p) {
+		if (!p || typeof p !== "object") return null;
+		if (p.region) return String(p.region).trim().toLowerCase();
+		if (Array.isArray(p.target) && p.target.length > 0 && p.target[0]?.region) {
+			return String(p.target[0].region).trim().toLowerCase();
+		}
+		if (p.mode) {
+			const mode = String(p.mode).trim().toLowerCase();
+			if (mode === "smart" || mode === "off" || mode === "targeted") return mode;
+		}
+		return null;
+	},
+	async findPagesProject(accountId, projectHint, hostname, cfHeaders) {
+		if (projectHint) {
+			try {
+				const getRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectHint}`, { headers: cfHeaders });
+				const getData = await getRes.json().catch(() => ({}));
+				if (getRes.ok && getData.success && getData.result && !Array.isArray(getData.result)) {
+					return { projectName: getData.result.name || projectHint, result: getData.result };
+				}
+			} catch (e) { }
+		}
+		try {
+			const listRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects`, { headers: cfHeaders });
+			const listData = await listRes.json().catch(() => ({}));
+			if (listData.success && Array.isArray(listData.result) && listData.result.length > 0) {
+				const cleanHost = String(hostname || "").toLowerCase();
+				const match =
+					listData.result.find(p => projectHint && p.name === projectHint) ||
+					(cleanHost ? listData.result.find(p => Array.isArray(p.domains) && p.domains.some(d => String(d).toLowerCase() === cleanHost)) : null) ||
+					(cleanHost ? listData.result.find(p => p.subdomain && cleanHost.startsWith(String(p.subdomain).toLowerCase() + ".")) : null) ||
+					(cleanHost && cleanHost.endsWith(".pages.dev") ? listData.result.find(p => p.name && cleanHost.startsWith(String(p.name).toLowerCase() + ".")) : null) ||
+					(listData.result.length === 1 ? listData.result[0] : null);
+				if (match) return { projectName: match.name, result: match };
+			}
+		} catch (e) { }
+		return null;
+	},
+	async resolveCloudflareAccount(env, scriptName, hostname, isPages, cfHeaders, invalidMsg = "توکن نامعتبر است یا اکانتی یافت نشد.") {
+		if (env.CF_ACCOUNT_ID) return env.CF_ACCOUNT_ID;
+		const accRes = await fetch("https://api.cloudflare.com/client/v4/accounts", { headers: cfHeaders });
+		if (!accRes.ok) throw new Error("کلودفلر درخواست اکانت را رد کرد (وضعیت: " + accRes.status + ")");
+		const accData = await accRes.json().catch(() => ({}));
+		const accounts = accData?.result;
+		if (!accData.success || !Array.isArray(accounts) || accounts.length === 0) throw new Error(invalidMsg);
+		if (accounts.length === 1) return accounts[0].id;
+		for (const acc of accounts) {
+			if (isPages) {
+				const found = await this.findPagesProject(acc.id, scriptName, hostname, cfHeaders);
+				if (found) return acc.id;
+			} else if (scriptName) {
+				try {
+					const sRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/workers/scripts/${scriptName}/settings`, { headers: cfHeaders });
+					if (sRes.ok) return acc.id;
+				} catch (e) { }
+			}
+		}
+		return accounts[0].id;
+	},
+	buildPagesPatchBody(currentConfigs, placementConfig) {
+		const configs = currentConfigs || {};
+		const prodConfig = Object.assign({}, configs.production || {});
+		const prevConfig = Object.assign({}, configs.preview || {});
+		const baseFlags = Array.isArray(prodConfig.compatibility_flags) ? [...prodConfig.compatibility_flags] : [];
+		if (!baseFlags.includes("nodejs_compat")) baseFlags.push("nodejs_compat");
+		if (!baseFlags.includes("allow_eval_during_startup")) baseFlags.push("allow_eval_during_startup");
+		prodConfig.compatibility_date = prodConfig.compatibility_date || "2026-07-10";
+		prodConfig.compatibility_flags = baseFlags;
+		if (placementConfig) {
+			prodConfig.placement = placementConfig;
+			prevConfig.placement = placementConfig;
+		}
+		// Masked secret env_vars returned by GET cannot be sent back verbatim to PATCH.
+		delete prodConfig.env_vars;
+		delete prevConfig.env_vars;
+		return {
+			deployment_configs: {
+				production: prodConfig,
+				preview: prevConfig
+			}
+		};
+	},
+	async patchPagesProjectConfig(accountId, projectName, currentConfigs, placementConfig, cfHeaders) {
+		const sendPatch = (bodyObj) => fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}`, {
+			method: "PATCH",
+			headers: { ...cfHeaders, "Content-Type": "application/json" },
+			body: JSON.stringify(bodyObj)
+		});
+		const extractCfErr = async (res) => {
+			const errText = await res.text().catch(() => "");
+			try {
+				const parsed = JSON.parse(errText);
+				if (parsed.errors && parsed.errors.length > 0) return parsed.errors[0].message;
+			} catch (e) { }
+			return errText.substring(0, 150) || ("HTTP " + res.status);
+		};
+		let patchRes = await sendPatch(this.buildPagesPatchBody(currentConfigs, placementConfig));
+		if (patchRes.ok) return;
+		if (placementConfig && placementConfig.region) {
+			patchRes = await sendPatch(this.buildPagesPatchBody(currentConfigs, { mode: "targeted", region: placementConfig.region }));
+			if (patchRes.ok) return;
+		}
+		const minimalBody = {
+			deployment_configs: {
+				production: {
+					compatibility_date: currentConfigs?.production?.compatibility_date || "2026-07-10",
+					compatibility_flags: ["nodejs_compat", "allow_eval_during_startup"],
+					...(placementConfig ? { placement: placementConfig } : {})
+				},
+				...(placementConfig ? { preview: { placement: placementConfig } } : {})
+			}
+		};
+		patchRes = await sendPatch(minimalBody);
+		if (patchRes.ok) return;
+		const cfErrorMsg = await extractCfErr(patchRes);
+		if (placementConfig && placementConfig.region) {
+			throw new Error("خطای کلودفلر در تنظیم ریجن پیجز (ممکن است این اکانت روی Pages فقط Smart/Off را پشتیبانی کند): " + cfErrorMsg);
+		}
+		throw new Error("خطای کلودفلر در تنظیم ریجن پیجز: " + cfErrorMsg);
+	},
+	async deployPagesWorkerArtifact(accountId, projectName, currentToken, cfHeaders, codeStr, projectResult) {
+		let finalCode = codeStr;
+		let fetchErr = "";
+		if (!finalCode) {
+			try {
+				const srcRes = await fetchWithFallback("Source.js?t=" + Date.now(), {
+					headers: { "User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache" }
+				});
+				if (srcRes.ok) {
+					finalCode = obfuscateSourceForUpdate(await srcRes.text());
+				} else {
+					fetchErr = "دریافت سورس برای دیپلوی مجدد ناموفق بود (HTTP " + srcRes.status + ")";
+				}
+			} catch (e) {
+				fetchErr = e?.message || "خطا در دریافت سورس برای دیپلوی مجدد";
+			}
+		}
+		let lastDeployErr = fetchErr;
+		if (finalCode) {
+			const makeForm = () => {
+				const fd = new FormData();
+				fd.append("manifest", JSON.stringify({}));
+				fd.append("_routes.json", JSON.stringify({ version: 1, include: ["/*"], exclude: [] }));
+				fd.append("_worker.js", new Blob([finalCode], { type: "application/javascript" }), "_worker.js");
+				fd.append("branch", "main");
+				return fd;
+			};
+			for (let attempt = 1; attempt <= 2; attempt++) {
+				const depRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/deployments`, {
+					method: "POST",
+					headers: { Authorization: "Bearer " + currentToken },
+					body: makeForm()
+				});
+				const depText = await depRes.text().catch(() => "");
+				let depData = {};
+				try { depData = JSON.parse(depText); } catch (e) { }
+				if (depRes.ok && depData.success) return true;
+				lastDeployErr = depData.errors?.[0]?.message || depText.substring(0, 150) || ("HTTP " + depRes.status);
+				if (attempt < 2 && (depRes.status === 429 || lastDeployErr.toLowerCase().includes("rate limit") || lastDeployErr.toLowerCase().includes("throttling"))) {
+					await new Promise(r => setTimeout(r, 2500));
+					continue;
+				}
+				break;
+			}
+		}
+		const latestDepId = projectResult?.canonical_deployment?.id || projectResult?.latest_deployment?.id;
+		if (latestDepId) {
+			const retryRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${projectName}/deployments/${latestDepId}/retry`, {
+				method: "POST",
+				headers: cfHeaders
+			});
+			const retryData = await retryRes.json().catch(() => ({}));
+			if (retryRes.ok && retryData.success) return true;
+			if (!lastDeployErr) {
+				lastDeployErr = retryData.errors?.[0]?.message || ("Retry HTTP " + retryRes.status);
+			}
+		}
+		throw new Error("ریجن ذخیره شد اما دیپلوی مجدد پیجز ناموفق بود: " + (lastDeployErr || "نامشخص"));
+	},
 	async handleApi(request, url, env, ctx) {
 		const hasPassword = await DbService.getPanelPassword(env.DB);
 		if (url.pathname === "/api/setup-password" && request.method === "POST") {
@@ -2135,7 +2339,12 @@ const Router = {
 				await env.DB.prepare("DELETE FROM settings WHERE key = 'panel_password'").run();
 				cachedPanelPassword = null;
 				LOGIN_ATTEMPTS.clear();
-				return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json; charset=utf-8" }, });
+				return new Response(JSON.stringify({ success: true }), {
+					headers: {
+						"Content-Type": "application/json; charset=utf-8",
+						"Set-Cookie": "panel_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax",
+					},
+				});
 			} catch (err) {
 				return new Response(JSON.stringify({ error: "Cloudflare API connection error" }), { status: 500, headers: { "Content-Type": "application/json; charset=utf-8" }, });
 			}
@@ -2251,12 +2460,9 @@ const Router = {
 					Authorization: "Bearer " + currentToken,
 					"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ZeusPanel/1.0",
 				};
+				const { isPages, scriptName, hostname } = this.detectPanelPlatform(env, url);
 				if (!currentAccountId) {
-					const accRes = await fetch("https://api.cloudflare.com/client/v4/accounts", { headers: cfHeaders });
-					if (!accRes.ok) throw new Error("کلودفلر درخواست اکانت را رد کرد (وضعیت: " + accRes.status + ")");
-					const accData = await accRes.json().catch(() => ({}));
-					if (!accData.success || !accData.result || accData.result.length === 0) throw new Error("توکن نامعتبر است یا اکانتی یافت نشد.");
-					currentAccountId = accData.result[0].id;
+					currentAccountId = await this.resolveCloudflareAccount(env, scriptName, hostname, isPages, cfHeaders);
 				}
 				const githubRes = await fetchWithFallback("Source.js?t=" + Date.now(), {
 					headers: {
@@ -2267,69 +2473,15 @@ const Router = {
 				if (!githubRes.ok) throw new Error("خطا در دریافت سورس جدید از گیت‌هاب (وضعیت: " + githubRes.status + ")");
 				const rawNewCode = await githubRes.text();
 				const newCode = obfuscateSourceForUpdate(rawNewCode);
-				const isPages = Boolean(env.IS_PAGES === "true" || env.CF_PAGES || env.CF_PAGES_URL || env.CF_PAGES_BRANCH || (url.hostname && url.hostname.endsWith(".pages.dev")));
-				const getCleanScriptName = () => {
-					if (env.WORKER_NAME) return env.WORKER_NAME;
-					if (env.CF_PAGES_PROJECT_NAME) return env.CF_PAGES_PROJECT_NAME;
-					const parts = (url.hostname || "").split(".");
-					if (parts.length >= 3 && parts[parts.length - 2] === "pages" && parts[parts.length - 1] === "dev") { return parts[parts.length - 3]; }
-					return parts[0] || "";
-				};
-				const scriptName = getCleanScriptName();
 				const deployPagesUpdate = async () => {
-					let targetProject = scriptName;
-					try {
-						const getProj = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${targetProject}`, { headers: cfHeaders });
-						const projData = await getProj.json().catch(() => ({}));
-						if (projData.success && projData.result?.deployment_configs) {
-							const configs = projData.result.deployment_configs;
-							const prod = configs.production || {};
-							prod.compatibility_flags = ["nodejs_compat", "allow_eval_during_startup"];
-							configs.production = prod;
-							await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${targetProject}`, {
-								method: "PATCH",
-								headers: { ...cfHeaders, "Content-Type": "application/json" },
-								body: JSON.stringify({ deployment_configs: configs })
-							});
-						} else if (!projData.success) {
-							const listRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects`, { headers: cfHeaders });
-							const listData = await listRes.json().catch(() => ({}));
-							if (listData.success && Array.isArray(listData.result) && listData.result.length > 0) {
-								const match = listData.result.find(p => p.name === targetProject || (url.hostname && url.hostname.includes(p.name))) || listData.result[0];
-								if (match) {
-									targetProject = match.name;
-									const configs = match.deployment_configs || {};
-									const prod = configs.production || {};
-									prod.compatibility_flags = ["nodejs_compat", "allow_eval_during_startup"];
-									configs.production = prod;
-									await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${targetProject}`, {
-										method: "PATCH",
-										headers: { ...cfHeaders, "Content-Type": "application/json" },
-										body: JSON.stringify({ deployment_configs: configs })
-									});
-								}
-							}
-						}
-					} catch (e) { }
-					const formData = new FormData();
-					formData.append("manifest", JSON.stringify({}));
-					formData.append("_routes.json", JSON.stringify({ version: 1, include: ["/*"], exclude: [] }));
-					formData.append("_worker.js", new Blob([newCode], { type: "application/javascript" }), "_worker.js");
-					formData.append("branch", "main");
-					const deployRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${targetProject}/deployments`, {
-						method: "POST",
-						headers: { Authorization: "Bearer " + currentToken },
-						body: formData
-					});
-					if (!deployRes.ok) {
-						const errText = await deployRes.text().catch(() => "");
-						throw new Error("خطای کلودفلر هنگام دیپلوی پیجز (" + deployRes.status + "): " + errText.substring(0, 150));
+					const foundProj = await this.findPagesProject(currentAccountId, scriptName, hostname, cfHeaders);
+					const targetProject = foundProj ? foundProj.projectName : scriptName;
+					if (foundProj?.result?.deployment_configs) {
+						try {
+							await this.patchPagesProjectConfig(currentAccountId, targetProject, foundProj.result.deployment_configs, null, cfHeaders);
+						} catch (e) { }
 					}
-					const deployData = await deployRes.json().catch(() => ({}));
-					if (!deployData.success) {
-						const cfError = deployData.errors && deployData.errors.length > 0 ? deployData.errors[0].message : "خطا در اعمال آپدیت پیجز.";
-						throw new Error(cfError);
-					}
+					await this.deployPagesWorkerArtifact(currentAccountId, targetProject, currentToken, cfHeaders, newCode, foundProj?.result || null);
 					return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
 				};
 				if (isPages) { return await deployPagesUpdate(); }
@@ -2424,123 +2576,30 @@ const Router = {
 			if (!currentToken) return new Response(JSON.stringify({ error: "TOKEN_REQUIRED" }), { status: 400, headers: { "Content-Type": "application/json" } });
 			try {
 				const cfHeaders = { Authorization: "Bearer " + currentToken, "User-Agent": "Mozilla/5.0" };
+				const { isPages, scriptName, hostname } = this.detectPanelPlatform(env, url);
 				if (!currentAccountId) {
-					const accRes = await fetch("https://api.cloudflare.com/client/v4/accounts", { headers: cfHeaders });
-					const accData = await accRes.json().catch(() => ({}));
-					if (!accData.success || !accData.result || accData.result.length === 0) throw new Error("توکن نامعتبر است.");
-					currentAccountId = accData.result[0].id;
+					currentAccountId = await this.resolveCloudflareAccount(env, scriptName, hostname, isPages, cfHeaders, "توکن نامعتبر است.");
 				}
 				await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('cf_token', ?)").bind(currentToken).run();
-				const isPages = Boolean(env.IS_PAGES === "true" || env.CF_PAGES || env.CF_PAGES_URL || env.CF_PAGES_BRANCH || (url.hostname && url.hostname.endsWith(".pages.dev")));
-				const getCleanScriptName = () => {
-					if (env.WORKER_NAME) return env.WORKER_NAME;
-					if (env.CF_PAGES_PROJECT_NAME) return env.CF_PAGES_PROJECT_NAME;
-					const parts = (url.hostname || "").split(".");
-					if (parts.length >= 3 && parts[parts.length - 2] === "pages" && parts[parts.length - 1] === "dev") { return parts[parts.length - 3]; }
-					return parts[0] || "";
-				};
-				const scriptName = getCleanScriptName();
 				const targetRegion = (body.region || "smart").trim().toLowerCase();
 				const handlePagesPlacement = async (targetProj) => {
-					let projectName = targetProj || scriptName;
+					const projHint = targetProj || scriptName;
 					let placementConfig = { mode: "smart" };
-					if (targetRegion === "off") {
+					if (targetRegion === "off" || targetRegion === "none") {
 						placementConfig = { mode: "off" };
 					} else if (targetRegion === "smart") {
 						placementConfig = { mode: "smart" };
 					} else if (targetRegion) {
 						placementConfig = { region: targetRegion };
 					}
-					let currentConfigs = {};
-					let projectFound = false;
-					try {
-						const getProjRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${projectName}`, { headers: cfHeaders });
-						const getProjData = await getProjRes.json().catch(() => ({}));
-						if (getProjData.success && getProjData.result) {
-							projectFound = true;
-							currentConfigs = getProjData.result.deployment_configs || {};
-						}
-					} catch (e) { }
-					if (!projectFound) {
-						try {
-							const listRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects`, { headers: cfHeaders });
-							const listData = await listRes.json().catch(() => ({}));
-							if (listData.success && Array.isArray(listData.result) && listData.result.length > 0) {
-								const match = listData.result.find(p => p.name === projectName || (url.hostname && url.hostname.includes(p.name))) || listData.result[0];
-								if (match) {
-									projectName = match.name;
-									currentConfigs = match.deployment_configs || {};
-									projectFound = true;
-								}
-							}
-						} catch (e) { }
+					const foundProj = await this.findPagesProject(currentAccountId, projHint, hostname, cfHeaders);
+					if (!foundProj) {
+						throw new Error("پروژه پیجز پیدا نشد (" + projHint + ")");
 					}
-					let patchRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${projectName}`, {
-						method: "PATCH",
-						headers: { ...cfHeaders, "Content-Type": "application/json" },
-						body: JSON.stringify({
-							deployment_configs: {
-								production: { placement: placementConfig },
-								preview: { placement: placementConfig }
-							}
-						})
-					});
-					if (!patchRes.ok) {
-						const prodConfig = currentConfigs.production || {};
-						prodConfig.placement = placementConfig;
-						currentConfigs.production = prodConfig;
-						const prevConfig = currentConfigs.preview || {};
-						prevConfig.placement = placementConfig;
-						currentConfigs.preview = prevConfig;
-						patchRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${projectName}`, {
-							method: "PATCH",
-							headers: { ...cfHeaders, "Content-Type": "application/json" },
-							body: JSON.stringify({
-								deployment_configs: currentConfigs
-							})
-						});
-					}
-					if (!patchRes.ok) {
-						const errText = await patchRes.text().catch(() => "");
-						let cfErrorMsg = errText.substring(0, 150);
-						try {
-							const patchData = JSON.parse(errText);
-							if (patchData.errors && patchData.errors.length > 0) cfErrorMsg = patchData.errors[0].message;
-						} catch (e) { }
-						throw new Error("خطای کلودفلر در تنظیم ریجن پیجز: " + cfErrorMsg);
-					}
-					try {
-						let redeployed = false;
-						const projInfoRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${projectName}`, { headers: cfHeaders });
-						const projInfoData = await projInfoRes.json().catch(() => ({}));
-						const latestDepId = projInfoData?.result?.canonical_deployment?.id || projInfoData?.result?.latest_deployment?.id;
-						if (latestDepId) {
-							const retryRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${projectName}/deployments/${latestDepId}/retry`, {
-								method: "POST",
-								headers: cfHeaders
-							});
-							if (retryRes.ok) redeployed = true;
-						}
-						if (!redeployed) {
-							const srcRes = await fetchWithFallback("Source.js?t=" + Date.now(), {
-								headers: { "User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache" }
-							});
-							if (srcRes.ok) {
-								const rawSrc = await srcRes.text();
-								const obfSrc = obfuscateSourceForUpdate(rawSrc);
-								const redeployForm = new FormData();
-								redeployForm.append("manifest", JSON.stringify({}));
-								redeployForm.append("_routes.json", JSON.stringify({ version: 1, include: ["/*"], exclude: [] }));
-								redeployForm.append("_worker.js", new Blob([obfSrc], { type: "application/javascript" }), "_worker.js");
-								redeployForm.append("branch", "main");
-								await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${projectName}/deployments`, {
-									method: "POST",
-									headers: { Authorization: "Bearer " + currentToken },
-									body: redeployForm
-								});
-							}
-						}
-					} catch (e) { }
+					const projectName = foundProj.projectName;
+					const currentConfigs = foundProj.result?.deployment_configs || {};
+					await this.patchPagesProjectConfig(currentAccountId, projectName, currentConfigs, placementConfig, cfHeaders);
+					await this.deployPagesWorkerArtifact(currentAccountId, projectName, currentToken, cfHeaders, null, foundProj.result);
 					await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('worker_placement', ?)").bind(targetRegion).run();
 					if (body.iso !== undefined) { await env.DB.prepare("UPDATE users SET user_proxy_iata = ? WHERE enable_direct IS NULL OR enable_direct != 0").bind(body.iso || null).run(); }
 					return new Response(JSON.stringify({ success: true, placement: targetRegion }), { headers: { "Content-Type": "application/json" } });
@@ -2642,46 +2701,20 @@ const Router = {
 					return new Response(JSON.stringify({ error: "TOKEN_REQUIRED" }), { status: 400, headers: { "Content-Type": "application/json" } });
 				}
 				const cfHeaders = { Authorization: "Bearer " + currentToken, "User-Agent": "Mozilla/5.0" };
+				const { isPages, scriptName, hostname } = this.detectPanelPlatform(env, url);
 				if (!currentAccountId) {
-					const accRes = await fetch("https://api.cloudflare.com/client/v4/accounts", { headers: cfHeaders });
-					const accData = await accRes.json().catch(() => ({}));
-					if (!accData.success || !accData.result || accData.result.length === 0) {
+					try {
+						currentAccountId = await this.resolveCloudflareAccount(env, scriptName, hostname, isPages, cfHeaders);
+					} catch (e) {
 						return new Response(JSON.stringify({ error: "INVALID_TOKEN" }), { status: 400, headers: { "Content-Type": "application/json" } });
 					}
-					currentAccountId = accData.result[0].id;
 				}
 				if (bodyToken) { await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('cf_token', ?)").bind(currentToken).run(); }
-				const isPages = Boolean(env.IS_PAGES === "true" || env.CF_PAGES || env.CF_PAGES_URL || env.CF_PAGES_BRANCH || (url.hostname && url.hostname.endsWith(".pages.dev")));
-				const getCleanScriptName = () => {
-					if (env.WORKER_NAME) return env.WORKER_NAME;
-					if (env.CF_PAGES_PROJECT_NAME) return env.CF_PAGES_PROJECT_NAME;
-					const parts = (url.hostname || "").split(".");
-					if (parts.length >= 3 && parts[parts.length - 2] === "pages" && parts[parts.length - 1] === "dev") { return parts[parts.length - 3]; }
-					return parts[0] || "";
-				};
-				const scriptName = getCleanScriptName();
 				let placement = "smart";
 				if (isPages) {
-					const pagesRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${scriptName}`, {
-						headers: cfHeaders
-					});
-					if (pagesRes.ok) {
-						const pagesData = await pagesRes.json().catch(() => ({}));
-						if (pagesData.success && pagesData.result) {
-							const p = pagesData.result.deployment_configs?.production?.placement;
-							if (p) {
-								if (p.region) {
-									placement = p.region.toLowerCase();
-								} else if (p.target && Array.isArray(p.target) && p.target.length > 0 && p.target[0].region) {
-									placement = p.target[0].region.toLowerCase();
-								} else if (p.mode) {
-									const mode = p.mode.toLowerCase();
-									if (mode === "smart" || mode === "off") placement = mode;
-									else if (mode === "targeted") placement = "targeted";
-								}
-							}
-						}
-					}
+					const foundProj = await this.findPagesProject(currentAccountId, scriptName, hostname, cfHeaders);
+					const extracted = this.extractPagesPlacement(foundProj?.result?.deployment_configs?.production?.placement);
+					if (extracted) placement = extracted;
 				} else {
 					const serviceRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/services/${scriptName}`, {
 						method: 'GET',
@@ -2710,35 +2743,13 @@ const Router = {
 						if (settingsRes.ok) {
 							const settingsData = await settingsRes.json().catch(() => ({}));
 							if (settingsData.success && settingsData.result && settingsData.result.placement) {
-								const p = settingsData.result.placement;
-								const mode = (p.mode || "").toLowerCase();
-								if (mode === "smart" || mode === "off") {
-									placement = mode;
-								} else if (mode === "targeted") { placement = "targeted"; }
+								const extracted = this.extractPagesPlacement(settingsData.result.placement);
+								if (extracted) placement = extracted;
 							}
 						} else {
-							try {
-								const pagesRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/pages/projects/${scriptName}`, {
-									headers: cfHeaders
-								});
-								if (pagesRes.ok) {
-									const pagesData = await pagesRes.json().catch(() => ({}));
-									if (pagesData.success && pagesData.result) {
-										const p = pagesData.result.deployment_configs?.production?.placement;
-										if (p) {
-											if (p.region) {
-												placement = p.region.toLowerCase();
-											} else if (p.target && Array.isArray(p.target) && p.target.length > 0 && p.target[0].region) {
-												placement = p.target[0].region.toLowerCase();
-											} else if (p.mode) {
-												const mode = p.mode.toLowerCase();
-												if (mode === "smart" || mode === "off") placement = mode;
-												else if (mode === "targeted") placement = "targeted";
-											}
-										}
-									}
-								}
-							} catch (e) { }
+							const foundProj = await this.findPagesProject(currentAccountId, scriptName, hostname, cfHeaders);
+							const extracted = this.extractPagesPlacement(foundProj?.result?.deployment_configs?.production?.placement);
+							if (extracted) placement = extracted;
 						}
 					}
 				}
@@ -3167,7 +3178,8 @@ const Router = {
 						await env.DB.prepare("INSERT INTO users (username, uuid, limit_gb, expiry_days, limit_req, ips, connection_type, tls, port, fingerprint, max_connections, ip_limit, used_gb, used_req, created_at, is_active, block_porn, block_ads, frag_len, frag_int, advanced_frag, cipher_suites, tls_mask, ech, dial_mode, user_proxy_iata, user_socks5, user_proxy_ip, auto_reset_vol_days, auto_reset_req_days, last_reset_vol_time, last_reset_req_time, auto_rotate_ip, rotate_time, ip_operator, ip_count, last_rotate_time, auto_rotate_user_proxy, start_on_first_connect, first_connection_time, trojan_hash, enable_direct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 							.bind(username, finalUuid, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, finalConnType, tls, port, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, finalUsedGb, finalUsedReq, finalCreatedAt, finalIsActive, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, dial_mode ? String(dial_mode).trim() : null, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, todayUtc, todayUtc, auto_rotate_ip || 0, rotate_time || 0, ip_operator || "all", ip_count || 20, nowTime, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, null, trojanHash, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1)
 							.run();
-						return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
+						const createdUser = await env.DB.prepare("SELECT * FROM users WHERE username = ?").bind(username).first().catch(() => null);
+						return new Response(JSON.stringify({ success: true, user: createdUser || undefined }), { headers: { "Content-Type": "application/json" } });
 					} catch (err) {
 						return new Response(JSON.stringify({ error: err.message }), { status: 500, headers: { "Content-Type": "application/json" } });
 					}
@@ -4905,7 +4917,8 @@ async function getCfUsage(env) {
 	if (!accountId) {
 		try {
 			const accRes = await fetch("https://api.cloudflare.com/client/v4/accounts", {
-				headers: { Authorization: "Bearer " + apiToken }
+				headers: { Authorization: "Bearer " + apiToken },
+				signal: AbortSignal.timeout(3000)
 			});
 			const accData = await accRes.json().catch(() => ({}));
 			if (accData.success && accData.result && accData.result.length > 0) {
@@ -4941,7 +4954,8 @@ async function getCfUsage(env) {
 			method: "POST",
 			headers: { Authorization: "Bearer " + apiToken, "Content-Type": "application/json" },
 			body: JSON.stringify({ query: q }),
-			cache: "no-store"
+			cache: "no-store",
+			signal: AbortSignal.timeout(3000)
 		});
 		const j = await res.json();
 		const acc = j?.data?.viewer?.accounts?.[0];
@@ -6154,8 +6168,200 @@ const COMMON_HEAD = `
 				radial-gradient(700px 500px at 12% 20%, var(--bg-tint), transparent 60%),
 				radial-gradient(800px 600px at 90% 90%, var(--bg-tint), transparent 60%);
 		}
+		.zeus-acc {
+			display: grid;
+			grid-template-rows: 0fr;
+			opacity: 0;
+			transition: grid-template-rows 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, margin-top 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+		}
+		.zeus-acc:not(.is-open) {
+			pointer-events: none;
+		}
+		.zeus-acc.is-open {
+			grid-template-rows: 1fr;
+			opacity: 1;
+		}
+		.fixed.inset-0.pointer-events-none,
+		.fixed.inset-0.pointer-events-none * {
+			pointer-events: none !important;
+		}
+		[class*="space-y-"] > .zeus-acc:not(.is-open) {
+			margin-top: 0 !important;
+		}
+		.zeus-acc-inner {
+			min-height: 0;
+			overflow: hidden;
+		}
+		.zeus-acc.is-settled > .zeus-acc-inner {
+			overflow: visible;
+		}
+		#placement-manual-section.is-open > .zeus-acc-inner {
+			padding: 4px;
+			margin: -4px;
+		}
+		#tg-secret-edit-box.is-open > .zeus-acc-inner,
+		#software-downloads-wrap.is-open > .zeus-acc-inner {
+			padding: 2px;
+			margin: -2px;
+		}
+		.zeus-acc-body {
+			transform: translate3d(0, -6px, 0);
+			transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+		}
+		.zeus-acc.is-open .zeus-acc-body {
+			transform: translate3d(0, 0, 0);
+		}
+		.zeus-action-orb {
+			touch-action: manipulation;
+			-webkit-tap-highlight-color: transparent;
+		}
+		.zeus-action-orb:disabled,
+		.zeus-action-orb:disabled:hover {
+			--tw-scale-x: 1 !important;
+			--tw-scale-y: 1 !important;
+		}
+		.zeus-action-orb:disabled [class*="group-hover"],
+		.zeus-action-orb:disabled:hover [class*="group-hover"] {
+			--tw-scale-x: 1 !important;
+			--tw-scale-y: 1 !important;
+			--tw-rotate: 0deg !important;
+			--tw-translate-x: 0px !important;
+			--tw-translate-y: 0px !important;
+		}
+		@media (hover: none), (pointer: coarse) {
+			.zeus-action-orb:hover:not(:active),
+			[class*="hover:scale-"]:hover:not(:active) {
+				--tw-scale-x: 1 !important;
+				--tw-scale-y: 1 !important;
+			}
+			.zeus-action-orb:hover [class*="group-hover"],
+			.group:hover [class*="group-hover:scale-"] {
+				--tw-scale-x: 1 !important;
+				--tw-scale-y: 1 !important;
+				--tw-rotate: 0deg !important;
+				--tw-translate-x: 0px !important;
+				--tw-translate-y: 0px !important;
+			}
+		}
+		html.zeus-touch-device .zeus-action-orb:hover:not(:active),
+		html.zeus-touch-device [class*="hover:scale-"]:hover:not(:active) {
+			--tw-scale-x: 1 !important;
+			--tw-scale-y: 1 !important;
+		}
+		html.zeus-touch-device .zeus-action-orb:hover [class*="group-hover"],
+		html.zeus-touch-device .group:hover [class*="group-hover:scale-"] {
+			--tw-scale-x: 1 !important;
+			--tw-scale-y: 1 !important;
+			--tw-rotate: 0deg !important;
+			--tw-translate-x: 0px !important;
+			--tw-translate-y: 0px !important;
+		}
+		@media (min-width: 768px) {
+			#mobile-menu-collapse.zeus-acc {
+				display: block;
+				opacity: 1;
+				pointer-events: auto;
+				margin-top: 0 !important;
+			}
+			#mobile-menu-collapse > .zeus-acc-inner {
+				overflow: visible;
+			}
+			#mobile-menu-collapse .zeus-acc-body {
+				transform: none;
+			}
+		}
+		#user-tab-indicator {
+			transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), width 0.3s cubic-bezier(0.22, 1, 0.36, 1), height 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+			will-change: transform, width, height;
+		}
+		#user-tabs-stage.is-animating {
+			overflow: hidden;
+		}
+		.user-tab-panel.zeus-tab-leaving {
+			position: absolute;
+			top: 0;
+			left: 0;
+			right: 0;
+			pointer-events: none;
+			z-index: 1;
+		}
+		@keyframes zeusFadeSlideIn {
+			from { opacity: 0; transform: translate3d(0, 10px, 0); }
+			to { opacity: 1; transform: translate3d(0, 0, 0); }
+		}
+		.zeus-fade-slide {
+			animation: zeusFadeSlideIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+		}
+		@keyframes zeusItemEnter {
+			from { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.985); }
+			to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+		}
+		.zeus-item-enter {
+			animation: zeusItemEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+		}
+		@keyframes zeusRowEnter {
+			from { opacity: 0; }
+			to { opacity: 1; }
+		}
+		@keyframes zeusRowStagger {
+			from { opacity: 0; }
+			to { opacity: 1; }
+		}
+		.zeus-row-enter {
+			animation: zeusRowEnter 0.22s ease-out both;
+		}
+		.zeus-row-stagger {
+			animation: zeusRowStagger 0.22s ease-out both;
+		}
+		.zeus-row-flip {
+			transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease !important;
+			will-change: transform;
+		}
+		.zeus-row-leaving {
+			transition: transform 0.22s cubic-bezier(0.4, 0, 1, 1), opacity 0.2s ease !important;
+			opacity: 0 !important;
+			transform: translate3d(0, -10px, 0) scale(0.98) !important;
+			pointer-events: none;
+		}
+		.fixed.inset-0[id].pointer-events-none > div {
+			transform: translate3d(0, 14px, 0) scale(0.96);
+		}
+		@media (prefers-reduced-motion: reduce) {
+			.zeus-acc, .zeus-acc-body, #user-tab-indicator, .zeus-row-flip, .zeus-row-leaving {
+				transition-duration: 0.01ms !important;
+			}
+			.zeus-fade-slide, .zeus-item-enter, .zeus-row-enter, .zeus-row-stagger {
+				animation-duration: 0.01ms !important;
+			}
+		}
 </style>
 <script>
+	(() => {
+		const root = document.documentElement;
+		const canFineHover = () => window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+		const syncPointerType = (e) => {
+			if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+				root.classList.add('zeus-touch-device');
+			} else if (e.pointerType === 'mouse' && root.classList.contains('zeus-touch-device')) {
+				root.classList.remove('zeus-touch-device');
+			}
+		};
+		window.addEventListener('pointerdown', syncPointerType, { passive: true, capture: true });
+		window.addEventListener('pointermove', (e) => {
+			if (e.pointerType === 'mouse' && root.classList.contains('zeus-touch-device') && canFineHover()) {
+				root.classList.remove('zeus-touch-device');
+			}
+		}, { passive: true, capture: true });
+		window.addEventListener('touchstart', () => {
+			root.classList.add('zeus-touch-device');
+		}, { passive: true, capture: true });
+		document.addEventListener('click', (e) => {
+			const orb = e.target && e.target.closest ? e.target.closest('.zeus-action-orb') : null;
+			if (orb && typeof orb.blur === 'function' && (root.classList.contains('zeus-touch-device') || (window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches))) {
+				setTimeout(() => { try { orb.blur(); } catch (_) {} }, 0);
+			}
+		}, { passive: true });
+	})();
 	document.addEventListener('DOMContentLoaded', () => {
 		if (window.matchMedia('(pointer: fine)').matches && localStorage.getItem('gfx-enabled') !== 'false') {
 			const glowPos = document.createElement('div');
@@ -6203,7 +6409,7 @@ const COMMON_HEAD = `
 		}
 	});
 </script>`;
-const COMMON_TOAST_HTML = `<div id="toast-container" class="fixed top-5 left-1/2 -translate-x-1/2 z-[9999] flex flex-col gap-2 pointer-events-none"></div>`;
+const COMMON_TOAST_HTML = `<div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] w-[calc(100vw-16px)] sm:w-auto sm:max-w-[92vw] flex flex-col items-center gap-2 pointer-events-none"></div>`;
 const COMMON_WAVES_SCRIPT = `
 	<canvas id="waves" class="bg-canvas"></canvas>
 	<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -6328,8 +6534,9 @@ const COMMON_TOAST_JS = `
 			const colors = type === 'error' 
 				? 'bg-red-50 dark:bg-red-900/40 border-red-200 dark:border-red-800 text-red-600 dark:text-red-400' 
 				: 'bg-green-50 dark:bg-green-900/40 border-green-200 dark:border-green-800 text-green-700 dark:text-green-500';
-			toast.className = 'px-4 py-3 border rounded-md shadow-lg font-bold text-sm transform transition-all duration-300 -translate-y-full opacity-0 ' + colors;
-			toast.innerText = message;
+			toast.className = 'w-fit max-w-full px-3.5 py-2.5 sm:px-4 sm:py-3 border rounded-md shadow-lg font-bold text-xs sm:text-sm text-center leading-snug transform transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] -translate-y-full opacity-0 ' + colors;
+			toast.style.textWrap = 'balance';
+			toast.innerText = String(message ?? '').replace(/✅\s*/g, '');
 			container.appendChild(toast);
 			requestAnimationFrame(() => {
 				toast.classList.remove('-translate-y-full', 'opacity-0');
@@ -6659,7 +6866,7 @@ const HTML_TEMPLATES = {
 				});
 				const data = await res.json();
 				if (res.ok && data.success) {
-					alert('✅ رمز عبور با موفقیت تنظیم شد. در حال ورود...');
+					alert('رمز عبور با موفقیت تنظیم شد. در حال ورود...');
 					setTimeout(() => {
 						window.location.reload();
 					}, 1500);
@@ -6781,8 +6988,16 @@ const HTML_TEMPLATES = {
 			}
 		}
 		function toggleRecovery(show) {
-			document.getElementById('login-section').classList.toggle('hidden', show);
-			document.getElementById('recovery-section').classList.toggle('hidden', !show);
+			const loginEl = document.getElementById('login-section');
+			const recEl = document.getElementById('recovery-section');
+			if (loginEl) loginEl.classList.toggle('hidden', show);
+			if (recEl) recEl.classList.toggle('hidden', !show);
+			const activeEl = show ? recEl : loginEl;
+			if (activeEl) {
+				activeEl.classList.remove('zeus-fade-slide');
+				void activeEl.offsetWidth;
+				activeEl.classList.add('zeus-fade-slide');
+			}
 		}
 		if (window.location.search.includes('recovery') || window.location.hash.includes('recovery')) {
 			toggleRecovery(true);
@@ -6801,7 +7016,7 @@ const HTML_TEMPLATES = {
 				});
 				const data = await res.json();
 				if (res.ok && data.success) {
-					alert('✅ رمز عبور با موفقیت حذف شد. در حال انتقال به صفحه تنظیمات اولیه...');
+					alert('رمز عبور با موفقیت حذف شد. در حال انتقال به صفحه تنظیمات اولیه...');
 					setTimeout(() => {
 						window.location.reload();
 					}, 1500);
@@ -7096,7 +7311,7 @@ const HTML_TEMPLATES = {
 								<path d="M9 13v2"/>
 							</svg>
 						</a>
-						<button type="button" onclick="navigator.clipboard.writeText(window.location.origin + '/panel').then(() => showToast('✅ آدرس پنل با موفقیت کپی شد!'))" class="text-amber-500 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300 transition-all transform hover:scale-125 duration-200 flex-shrink-0 cursor-pointer" title="کپی آدرس پنل">
+						<button type="button" onclick="navigator.clipboard.writeText(window.location.origin + '/panel').then(() => showToast('آدرس پنل با موفقیت کپی شد!'))" class="text-amber-500 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300 transition-all transform hover:scale-125 duration-200 flex-shrink-0 cursor-pointer" title="کپی آدرس پنل">
 							<svg class="w-[22px] h-[22px] flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 								<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
 								<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -7109,7 +7324,9 @@ const HTML_TEMPLATES = {
 					</button>
 				</div>
 			</div>
-			<div id="mobile-menu-collapse" class="max-h-0 opacity-0 overflow-hidden transition-all duration-500 ease-in-out md:max-h-none md:opacity-100 md:overflow-visible md:mt-0 w-full md:w-auto">
+			<div id="mobile-menu-collapse" class="zeus-acc w-full md:w-auto">
+				<div class="zeus-acc-inner">
+				<div class="zeus-acc-body pt-3 md:pt-0">
 				<div class="flex flex-wrap items-center justify-center gap-3 py-2 px-2 md:p-0 w-full max-w-[260px] mx-auto md:max-w-none md:mx-0 md:w-auto md:mt-0">
 					<button id="pwa-install-btn" onclick="triggerPwaInstall()" class="w-9 h-9 rounded-full inline-flex items-center justify-center bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 transition-all duration-300 text-white shadow-md hover:shadow-lg hover:shadow-indigo-500/30 transform hover:scale-110 cursor-pointer border-none" title="دانلود و نصب اپلیکیشن پنل">
 						<svg class="w-5 h-5 drop-shadow-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
@@ -7141,6 +7358,8 @@ const HTML_TEMPLATES = {
 						<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path></svg>
 					</button>
 				</div>
+				</div>
+				</div>
 			</div>
 		</div>
 	</header>
@@ -7149,7 +7368,7 @@ const HTML_TEMPLATES = {
 	</div>
 	<main class="max-w-6xl mx-auto px-4 py-8 pb-56 md:pb-32 relative z-10">
 <div class="bg-gray-50/70 dark:bg-amoled-input/30 border border-gray-300 dark:border-amoled-border rounded-xl mb-6 shadow-sm flex flex-col overflow-hidden">
-	<button onclick="const w = document.getElementById('stats-accordion-wrapper'); const i = document.getElementById('stats-accordion-icon'); w.classList.toggle('max-h-0'); w.classList.toggle('opacity-0'); w.classList.toggle('max-h-[500px]'); w.classList.toggle('opacity-100'); i.classList.toggle('rotate-180'); localStorage.setItem('zeus_stats_hidden', w.classList.contains('max-h-0'));" class="w-full flex items-center justify-between text-xs font-bold cursor-pointer outline-none focus:outline-none focus:ring-0 [-webkit-tap-highlight-color:transparent] px-4 py-2 hover:bg-gray-100/50 dark:hover:bg-zinc-800/30 transition-all duration-300 relative z-20">
+	<button onclick="const w = document.getElementById('stats-accordion-wrapper'); const i = document.getElementById('stats-accordion-icon'); const isOpen = !w.classList.contains('is-open'); if (typeof window.setZeusAccordion === 'function') { window.setZeusAccordion(w, null, isOpen); } else { w.classList.toggle('is-open', isOpen); } if(i) i.classList.toggle('rotate-180', !isOpen); localStorage.setItem('zeus_stats_hidden', String(!isOpen));" class="w-full flex items-center justify-between text-xs font-bold cursor-pointer outline-none focus:outline-none focus:ring-0 [-webkit-tap-highlight-color:transparent] px-4 py-2 hover:bg-gray-100/50 dark:hover:bg-zinc-800/30 transition-all duration-300 relative z-20">
 		<div class="flex items-center gap-2">
 			<div class="p-1.5 bg-blue-50 dark:bg-blue-900/30 text-blue-500 rounded-md">
 				<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
@@ -7158,8 +7377,9 @@ const HTML_TEMPLATES = {
 		</div>
 		<svg id="stats-accordion-icon" class="w-4 h-4 text-gray-500 transition-transform duration-300 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path></svg>
 	</button>
-	<div id="stats-accordion-wrapper" class="transition-all duration-500 ease-in-out overflow-hidden max-h-[500px] opacity-100">
-		<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 px-3 pb-3 border-t border-gray-200/50 dark:border-amoled-border pt-3">
+	<div id="stats-accordion-wrapper" class="zeus-acc is-open is-settled">
+		<div class="zeus-acc-inner">
+		<div class="zeus-acc-body grid grid-cols-2 lg:grid-cols-4 gap-3 px-3 pb-3 border-t border-gray-200/50 dark:border-amoled-border pt-3">
 	<div class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-blue-400 dark:hover:border-blue-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
 		<div id="stat-total-users" class="hidden">0</div>
 		<div class="absolute -right-4 -bottom-4 w-16 h-16 bg-blue-500/10 rounded-full blur-xl group-hover:scale-150 transition duration-500"></div>
@@ -7250,14 +7470,14 @@ const HTML_TEMPLATES = {
 		</div>
 	</div>
 	</div>
+		</div>
 </div>
 </div>
 <script>
 	if(localStorage.getItem('zeus_stats_hidden') === 'true') {
 		const w = document.getElementById('stats-accordion-wrapper');
 		if(w) {
-			w.classList.remove('max-h-[500px]', 'opacity-100');
-			w.classList.add('max-h-0', 'opacity-0');
+			w.classList.remove('is-open', 'is-settled');
 		}
 		const i = document.getElementById('stats-accordion-icon');
 		if(i) i.classList.add('rotate-180');
@@ -7301,7 +7521,7 @@ const HTML_TEMPLATES = {
 			</div>
 			<div class="flex items-center gap-2.5 min-[380px]:gap-3.5 sm:gap-5">
 				<div class="relative inline-flex items-center justify-center">
-					<button onclick="createDirectUser(this)" title="افزودن کاربر مستقیم (بدون پروکسی)" class="p-2 rounded-full bg-cyan-50 dark:bg-cyan-950/40 border-2 border-cyan-500 dark:border-cyan-500 hover:bg-cyan-100 dark:hover:bg-cyan-900/60 transition-all duration-300 text-cyan-600 dark:text-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.6)] hover:shadow-[0_0_25px_rgba(6,182,212,0.95)] hover:scale-125 active:scale-110 cursor-pointer inline-flex items-center justify-center relative group">
+					<button onclick="createDirectUser(this)" title="افزودن کاربر مستقیم (بدون پروکسی)" class="zeus-action-orb p-2 rounded-full bg-cyan-50 dark:bg-cyan-950/40 border-2 border-cyan-500 dark:border-cyan-500 hover:bg-cyan-100 dark:hover:bg-cyan-900/60 transition-all duration-300 text-cyan-600 dark:text-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.6)] hover:shadow-[0_0_25px_rgba(6,182,212,0.95)] hover:scale-125 active:scale-95 cursor-pointer inline-flex items-center justify-center relative group">
 						<span class="absolute -inset-1 rounded-full bg-cyan-500/20 animate-seq-ping opacity-75 group-hover:opacity-100 pointer-events-none" style="animation-delay: 0s;"></span>
 						<svg id="direct-add-icon" class="w-6 h-6 transition-transform duration-300 group-hover:rotate-12 drop-shadow-[0_0_6px_rgba(6,182,212,0.8)] relative z-10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
 							<circle cx="12" cy="12" r="10"></circle>
@@ -7309,7 +7529,7 @@ const HTML_TEMPLATES = {
 							<path d="M2 12h20"></path>
 						</svg>
 					</button>
-					<button onclick="openPlacementModal()" title="تغییر لوکیشن کانفیگ ها" dir="ltr" class="absolute -bottom-2.5 left-1/2 z-20 h-[29px] w-[58px] p-0 rounded-full border-2 border-gray-200 dark:border-amoled-border flex items-stretch overflow-hidden shadow-lg transition-transform hover:scale-110 active:scale-95 cursor-pointer group/cap">
+					<button onclick="openPlacementModal()" title="تغییر لوکیشن کانفیگ ها" dir="ltr" class="zeus-action-orb absolute -bottom-2.5 left-1/2 z-20 h-[29px] w-[58px] p-0 rounded-full border-2 border-gray-200 dark:border-amoled-border flex items-stretch overflow-hidden shadow-lg transition-transform hover:scale-110 active:scale-95 cursor-pointer group/cap">
 						<div class="w-1/2 h-full bg-red-500 group-hover/cap:bg-red-600 flex items-center justify-center text-white transition-colors">
 							<svg class="w-[19px] h-[19px] flex-shrink-0 transition-transform duration-300 group-hover/cap:rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
 						</div>
@@ -7320,7 +7540,7 @@ const HTML_TEMPLATES = {
 						</div>
 					</button>
 				</div>
-				<button onclick="openRocketModal(this)" title="افزودن کاربر تک لوکیشن" class="p-2 rounded-full bg-orange-50 dark:bg-orange-950/40 border-2 border-orange-500 dark:border-orange-500 hover:bg-orange-100 dark:hover:bg-orange-900/60 transition-all duration-300 text-orange-600 dark:text-orange-400 shadow-[0_0_15px_rgba(249,115,22,0.6)] hover:shadow-[0_0_25px_rgba(249,115,22,0.95)] hover:scale-125 active:scale-110 cursor-pointer inline-flex items-center justify-center relative group">
+				<button onclick="openRocketModal(this)" title="افزودن کاربر تک لوکیشن" class="zeus-action-orb p-2 rounded-full bg-orange-50 dark:bg-orange-950/40 border-2 border-orange-500 dark:border-orange-500 hover:bg-orange-100 dark:hover:bg-orange-900/60 transition-all duration-300 text-orange-600 dark:text-orange-400 shadow-[0_0_15px_rgba(249,115,22,0.6)] hover:shadow-[0_0_25px_rgba(249,115,22,0.95)] hover:scale-125 active:scale-95 cursor-pointer inline-flex items-center justify-center relative group">
 					<span class="absolute -inset-1 rounded-full bg-orange-500/20 animate-seq-ping opacity-75 group-hover:opacity-100 pointer-events-none" style="animation-delay: -1.6s;"></span>
 					<svg id="rocket-add-icon" class="w-6 h-6 transition-transform duration-300 group-hover:-translate-y-1 group-hover:translate-x-1 drop-shadow-[0_0_6px_rgba(249,115,22,0.8)] relative z-10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
 						<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path>
@@ -7329,11 +7549,11 @@ const HTML_TEMPLATES = {
 						<path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path>
 					</svg>
 				</button>
-				<button onclick="quickCreateUser(this)" title="افزودن کاربر مولتی لوکیشن" class="p-2 rounded-full bg-indigo-50 dark:bg-indigo-950/40 border-2 border-indigo-500 dark:border-indigo-500 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all duration-300 text-indigo-600 dark:text-indigo-400 shadow-[0_0_15px_rgba(99,102,241,0.6)] hover:shadow-[0_0_25px_rgba(99,102,241,0.95)] hover:scale-125 active:scale-110 cursor-pointer inline-flex items-center justify-center relative group">
+				<button onclick="quickCreateUser(this)" title="افزودن کاربر مولتی لوکیشن" class="zeus-action-orb p-2 rounded-full bg-indigo-50 dark:bg-indigo-950/40 border-2 border-indigo-500 dark:border-indigo-500 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all duration-300 text-indigo-600 dark:text-indigo-400 shadow-[0_0_15px_rgba(99,102,241,0.6)] hover:shadow-[0_0_25px_rgba(99,102,241,0.95)] hover:scale-125 active:scale-95 cursor-pointer inline-flex items-center justify-center relative group">
 					<span class="absolute -inset-1 rounded-full bg-indigo-500/20 animate-seq-ping opacity-75 group-hover:opacity-100 pointer-events-none" style="animation-delay: -1.2s;"></span>
 					<svg id="quick-add-icon" class="w-6 h-6 transition-transform duration-300 group-hover:rotate-12 drop-shadow-[0_0_6px_rgba(99,102,241,0.8)] relative z-10" fill="currentColor" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
 				</button>
-				<button onclick="openTgProxyModal()" title="پروکسی تلگرام" class="p-2 rounded-full bg-sky-50 dark:bg-sky-950/40 border-2 border-sky-500 dark:border-sky-500 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition-all duration-300 text-sky-600 dark:text-sky-400 shadow-[0_0_15px_rgba(14,165,233,0.6)] hover:shadow-[0_0_25px_rgba(14,165,233,0.95)] hover:scale-125 active:scale-110 cursor-pointer inline-flex items-center justify-center relative group">
+				<button onclick="openTgProxyModal()" title="پروکسی تلگرام" class="zeus-action-orb p-2 rounded-full bg-sky-50 dark:bg-sky-950/40 border-2 border-sky-500 dark:border-sky-500 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition-all duration-300 text-sky-600 dark:text-sky-400 shadow-[0_0_15px_rgba(14,165,233,0.6)] hover:shadow-[0_0_25px_rgba(14,165,233,0.95)] hover:scale-125 active:scale-95 cursor-pointer inline-flex items-center justify-center relative group">
 					<span class="absolute -inset-1 rounded-full bg-sky-500/20 animate-seq-ping opacity-75 group-hover:opacity-100 pointer-events-none" style="animation-delay: -0.8s;"></span>
 					<svg class="w-6 h-6 transition-transform duration-300 group-hover:rotate-12 drop-shadow-[0_0_6px_rgba(14,165,233,0.8)] relative z-10" fill="currentColor" viewBox="0 0 24 24">
 						<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 00-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.94-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.37.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .24z"/>
@@ -7343,7 +7563,7 @@ const HTML_TEMPLATES = {
 						<span class="relative inline-flex rounded-full h-3 w-3 bg-green-500 border-2 border-white dark:border-amoled-card" style="animation: pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;"></span>
 					</span>
 				</button>
-				<button onclick="openCreateModal()" title="افزودن کاربر" class="p-2 rounded-full bg-green-50 dark:bg-green-950/40 border-2 border-green-500 dark:border-green-500 hover:bg-green-100 dark:hover:bg-green-900/60 transition-all duration-300 text-green-600 dark:text-green-400 shadow-[0_0_15px_rgba(34,197,94,0.6)] hover:shadow-[0_0_25px_rgba(34,197,94,0.95)] hover:scale-125 active:scale-110 cursor-pointer inline-flex items-center justify-center relative group">
+				<button onclick="openCreateModal()" title="افزودن کاربر" class="zeus-action-orb p-2 rounded-full bg-green-50 dark:bg-green-950/40 border-2 border-green-500 dark:border-green-500 hover:bg-green-100 dark:hover:bg-green-900/60 transition-all duration-300 text-green-600 dark:text-green-400 shadow-[0_0_15px_rgba(34,197,94,0.6)] hover:shadow-[0_0_25px_rgba(34,197,94,0.95)] hover:scale-125 active:scale-95 cursor-pointer inline-flex items-center justify-center relative group">
 					<span class="absolute -inset-1 rounded-full bg-green-500/20 animate-seq-ping opacity-75 group-hover:opacity-100 pointer-events-none" style="animation-delay: -0.4s;"></span>
 					<svg class="w-6 h-6 transition-transform duration-300 group-hover:rotate-90 drop-shadow-[0_0_6px_rgba(34,197,94,0.8)] relative z-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"></path></svg>
 				</button>
@@ -7669,9 +7889,10 @@ const HTML_TEMPLATES = {
 				<input type="hidden" id="hidden-ip-count" value="20">
 				<div class="flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden">
 					<div class="w-full md:w-64 bg-gray-50/90 dark:bg-amoled-bg/80 border-b md:border-b-0 md:border-l border-gray-200 dark:border-amoled-border p-3 md:p-4 flex flex-row md:flex-col gap-2 flex-shrink-0 overflow-x-auto md:overflow-x-visible md:justify-between">
-						<div class="flex flex-row md:flex-col gap-2 w-full">
-							<button type="button" onclick="switchUserTab('tab-user-info')" id="tab-btn-user-info" class="user-modal-tab-btn active flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition text-center sm:text-right cursor-pointer select-none bg-blue-600/10 dark:bg-blue-500/15 border border-blue-500/30 text-blue-600 dark:text-blue-400 font-bold shadow-sm">
-								<div class="flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-blue-500/15 dark:bg-blue-400/20 text-blue-600 dark:text-blue-300">
+						<div id="user-modal-tabs-track" class="relative flex flex-row md:flex-col gap-2 w-full">
+							<div id="user-tab-indicator" aria-hidden="true" class="pointer-events-none absolute top-0 left-0 rounded-xl bg-blue-600/10 dark:bg-blue-500/15 border border-blue-500/30 shadow-sm z-0 opacity-0"></div>
+							<button type="button" onclick="switchUserTab('tab-user-info')" id="tab-btn-user-info" class="user-modal-tab-btn active relative z-10 flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition-colors duration-200 text-center sm:text-right cursor-pointer select-none bg-transparent border border-transparent text-blue-600 dark:text-blue-400 font-bold">
+								<div class="flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-blue-500/15 dark:bg-blue-400/20 text-blue-600 dark:text-blue-300 transition-colors duration-200">
 									<svg class="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
 								</div>
 								<div class="hidden sm:block text-right">
@@ -7680,8 +7901,8 @@ const HTML_TEMPLATES = {
 								</div>
 								<span class="sm:hidden text-[10px] sm:text-xs font-bold whitespace-nowrap">مشخصات</span>
 							</button>
-							<button type="button" onclick="switchUserTab('tab-ports-network')" id="tab-btn-ports-network" class="user-modal-tab-btn flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition text-center sm:text-right cursor-pointer select-none bg-transparent hover:bg-gray-100 dark:hover:bg-amoled-input/50 border border-transparent text-gray-600 dark:text-zinc-400 font-medium">
-								<div class="flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-gray-200/60 dark:bg-[#15181e] text-gray-500 dark:text-zinc-400">
+							<button type="button" onclick="switchUserTab('tab-ports-network')" id="tab-btn-ports-network" class="user-modal-tab-btn relative z-10 flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition-colors duration-200 text-center sm:text-right cursor-pointer select-none bg-transparent hover:bg-gray-100 dark:hover:bg-amoled-input/50 border border-transparent text-gray-600 dark:text-zinc-400 font-medium">
+								<div class="flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-gray-200/60 dark:bg-[#15181e] text-gray-500 dark:text-zinc-400 transition-colors duration-200">
 									<svg class="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg>
 								</div>
 								<div class="hidden sm:block text-right">
@@ -7690,8 +7911,8 @@ const HTML_TEMPLATES = {
 								</div>
 								<span class="sm:hidden text-[10px] sm:text-xs font-bold whitespace-nowrap">پورت و IP</span>
 							</button>
-							<button type="button" onclick="switchUserTab('tab-proxy-settings')" id="tab-btn-proxy-settings" class="user-modal-tab-btn flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition text-center sm:text-right cursor-pointer select-none bg-transparent hover:bg-gray-100 dark:hover:bg-amoled-input/50 border border-transparent text-gray-600 dark:text-zinc-400 font-medium">
-								<div class="flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-gray-200/60 dark:bg-[#15181e] text-gray-500 dark:text-zinc-400">
+							<button type="button" onclick="switchUserTab('tab-proxy-settings')" id="tab-btn-proxy-settings" class="user-modal-tab-btn relative z-10 flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition-colors duration-200 text-center sm:text-right cursor-pointer select-none bg-transparent hover:bg-gray-100 dark:hover:bg-amoled-input/50 border border-transparent text-gray-600 dark:text-zinc-400 font-medium">
+								<div class="flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-gray-200/60 dark:bg-[#15181e] text-gray-500 dark:text-zinc-400 transition-colors duration-200">
 									<svg class="w-3 h-3 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
 								</div>
 								<div class="hidden sm:block text-right">
@@ -7711,7 +7932,8 @@ const HTML_TEMPLATES = {
 							</button>
 						</div>
 					</div>
-					<div class="flex-1 p-4 sm:p-6 overflow-y-auto max-h-[72vh] space-y-4 custom-scrollbar overscroll-contain touch-pan-y">
+					<div id="user-modal-scroll-body" class="flex-1 p-4 sm:p-6 overflow-y-auto overflow-x-hidden max-h-[72vh] custom-scrollbar overscroll-contain touch-pan-y">
+						<div id="user-tabs-stage" class="relative w-full">
 						<div id="tab-user-info" class="user-tab-panel space-y-4">
 							<div class="p-4 bg-gray-50/70 dark:bg-amoled-input/30 border border-gray-200/70 dark:border-amoled-border rounded-xl space-y-3">
 								<div class="flex items-center justify-between">
@@ -8012,7 +8234,9 @@ const HTML_TEMPLATES = {
 										<svg id="frag-settings-icon" class="w-4 h-4 text-blue-600 dark:text-blue-400 transition-transform duration-300 rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 									</div>
 								</div>
-								<div id="frag-inputs-container" class="p-4 border-t border-blue-100 dark:border-blue-950 space-y-3.5 bg-white dark:bg-[#15181e] transition-all duration-300">
+								<div id="frag-inputs-container" class="zeus-acc is-open is-settled">
+									<div class="zeus-acc-inner">
+									<div class="zeus-acc-body p-4 border-t border-blue-100 dark:border-blue-950 space-y-3.5 bg-white dark:bg-[#15181e]">
 									<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 transition-all duration-200">
 										<div>
 											<label class="block text-[10px] font-bold text-gray-600 dark:text-zinc-300 mb-1 flex items-center justify-between">
@@ -8091,6 +8315,8 @@ const HTML_TEMPLATES = {
 										<span class="text-[10px] font-bold text-amber-700 dark:text-amber-400 leading-relaxed">هشدار: این تنظیمات روی پروتکل شدوساکس اعمال نمی‌شوند.</span>
 									</div>
 								</div>
+									</div>
+								</div>
 							</div>
 							<div class="border border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 rounded-xl overflow-hidden shadow-sm mt-3">
 								<div class="flex items-center justify-between gap-2 p-3.5 bg-amber-100/50 dark:bg-amber-900/40 cursor-pointer" onclick="document.getElementById('input-dialmode-settings-toggle').click()">
@@ -8107,7 +8333,9 @@ const HTML_TEMPLATES = {
 										<svg id="dialmode-settings-icon" class="w-4 h-4 text-amber-600 dark:text-amber-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 									</div>
 								</div>
-								<div id="dialmode-settings-container" class="hidden opacity-50 pointer-events-none transition-opacity duration-300 p-3.5 sm:p-4 border-t border-amber-100 dark:border-amber-950 space-y-3 bg-white dark:bg-[#15181e]">
+								<div id="dialmode-settings-container" class="zeus-acc">
+									<div class="zeus-acc-inner">
+									<div class="zeus-acc-body p-3.5 sm:p-4 border-t border-amber-100 dark:border-amber-950 space-y-3 bg-white dark:bg-[#15181e]">
 									<div>
 										<label class="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 mb-1">مقدار dialMode (قابل ویرایش)</label>
 										<input type="text" id="input-dial-mode" value="Decoy222.auto.chatgpt.com" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="if (typeof window.renderDialModePresets === 'function') window.renderDialModePresets();" placeholder="Decoy222.auto.chatgpt.com" dir="ltr" class="w-full px-3 py-2 bg-gray-50 dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500 text-xs sm:text-[11px] font-mono text-gray-800 dark:text-zinc-100 placeholder-gray-400">
@@ -8118,10 +8346,14 @@ const HTML_TEMPLATES = {
 												<span>مقادیر آماده (کلیک برای جایگذاری):</span>
 												<span id="dialmode-presets-count" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[9px]">54</span>
 											</span>
-											<svg id="dialmode-presets-icon" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+											<svg id="dialmode-presets-icon" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 										</button>
-										<div id="dialmode-presets-container" class="hidden p-2.5 border-t border-amber-200/60 dark:border-amber-900/40 max-h-56 overflow-y-auto overscroll-contain touch-pan-y custom-scrollbar bg-white dark:bg-[#15181e]">
-											<div id="dialmode-presets-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5"></div>
+										<div id="dialmode-presets-container" class="zeus-acc">
+											<div class="zeus-acc-inner">
+											<div class="zeus-acc-body p-2.5 border-t border-amber-200/60 dark:border-amber-900/40 max-h-56 overflow-y-auto overscroll-contain touch-pan-y custom-scrollbar bg-white dark:bg-[#15181e]">
+												<div id="dialmode-presets-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5"></div>
+											</div>
+											</div>
 										</div>
 									</div>
 									<div class="p-2.5 bg-emerald-50/90 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-lg flex items-start gap-2 shadow-sm">
@@ -8131,6 +8363,8 @@ const HTML_TEMPLATES = {
 									<div class="p-2.5 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
 										<span class="text-[10px] font-bold text-amber-700 dark:text-amber-400 leading-relaxed">هشدار: این تنظیمات روی پروتکل شدوساکس و پورت‌های بدون TLS اعمال نمی‌شوند.</span>
+									</div>
+								</div>
 									</div>
 								</div>
 							</div>
@@ -8149,7 +8383,9 @@ const HTML_TEMPLATES = {
 										<svg id="advanced-settings-icon" class="w-4 h-4 text-purple-600 dark:text-purple-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 									</div>
 								</div>
-								<div id="advanced-settings-container" class="hidden opacity-50 pointer-events-none transition-opacity duration-300 p-4 border-t border-purple-100 dark:border-purple-950 space-y-3 bg-white dark:bg-[#15181e]">
+								<div id="advanced-settings-container" class="zeus-acc">
+									<div class="zeus-acc-inner">
+									<div class="zeus-acc-body p-4 border-t border-purple-100 dark:border-purple-950 space-y-3 bg-white dark:bg-[#15181e]">
 									<div>
 										<label class="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 mb-1">Advanced Fragment (fm JSON)</label>
 										<input type="text" id="input-advanced-frag" placeholder="{&quot;tcp&quot;: [{&quot;type&quot;: &quot;fragment&quot;..." dir="ltr" class="w-full px-3 py-2 bg-gray-50 dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 text-[10px] font-mono text-gray-800 dark:text-zinc-100 placeholder-gray-400">
@@ -8171,6 +8407,8 @@ const HTML_TEMPLATES = {
 										<span class="text-[10px] font-bold text-amber-700 dark:text-amber-400 leading-relaxed">هشدار: این تنظیمات روی پروتکل شدوساکس اعمال نمی‌شوند.</span>
 									</div>
 								</div>
+									</div>
+								</div>
 							</div>
 							<div class="border border-teal-200 dark:border-teal-900/60 bg-teal-50/40 dark:bg-teal-950/20 rounded-xl overflow-hidden shadow-sm mt-3">
 								<div class="flex items-center justify-between gap-2 p-3.5 bg-teal-100/50 dark:bg-teal-900/40 cursor-pointer" onclick="document.getElementById('input-ech-settings-toggle').click()">
@@ -8186,7 +8424,9 @@ const HTML_TEMPLATES = {
 										<svg id="ech-settings-icon" class="w-4 h-4 text-teal-600 dark:text-teal-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 									</div>
 								</div>
-								<div id="ech-settings-container" class="hidden opacity-50 pointer-events-none transition-opacity duration-300 p-4 border-t border-teal-100 dark:border-teal-950 space-y-4 bg-white dark:bg-[#15181e]">
+								<div id="ech-settings-container" class="zeus-acc">
+									<div class="zeus-acc-inner">
+									<div class="zeus-acc-body p-4 border-t border-teal-100 dark:border-teal-950 space-y-4 bg-white dark:bg-[#15181e]">
 									<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
 										<div>
 											<label class="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 mb-1">دامنه‌های ECH</label>
@@ -8241,6 +8481,8 @@ const HTML_TEMPLATES = {
 									<div class="p-2.5 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
 										<span class="text-[10px] font-bold text-amber-700 dark:text-amber-400 leading-relaxed">هشدار: این تنظیمات روی پروتکل شدوساکس اعمال نمی‌شوند.</span>
+									</div>
+								</div>
 									</div>
 								</div>
 							</div>
@@ -8347,6 +8589,7 @@ const HTML_TEMPLATES = {
 									<span>کپی دستور ساخت پروکسی ریلی</span>
 								</button>
 							</div>
+						</div>
 						</div>
 					</div>
 				</div>
@@ -8984,7 +9227,9 @@ ${COMMON_TOAST_HTML}
 					<button type="button" onclick="toggleEditTgSecret()" class="px-2.5 py-1 text-[11px] font-bold rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 border border-amber-300 dark:border-amber-800 transition cursor-pointer">تغییر</button>
 				</div>
 			</div>
-			<div id="tg-secret-edit-box" class="hidden p-3 bg-gray-50 dark:bg-amoled-input/60 border border-amber-300 dark:border-amber-700/50 rounded-xl space-y-2">
+			<div id="tg-secret-edit-box" class="zeus-acc">
+				<div class="zeus-acc-inner">
+				<div class="zeus-acc-body p-3 bg-gray-50 dark:bg-amoled-input/60 border border-amber-300 dark:border-amber-700/50 rounded-xl space-y-2">
 				<div class="flex items-center gap-2">
 					<input type="text" id="tg-new-secret-input" readonly placeholder="سکرت جدید ۳۲ کاراکتری" class="flex-1 px-2.5 py-1.5 bg-gray-100 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-lg text-xs font-mono text-gray-900 dark:text-white focus:outline-none cursor-default select-all" dir="ltr">
 					<button type="button" onclick="generateRandomNewTgSecret()" class="px-2.5 py-1.5 bg-gray-200 hover:bg-gray-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-300 rounded-lg text-[10px] font-bold transition cursor-pointer">تولید تصادفی</button>
@@ -8992,6 +9237,8 @@ ${COMMON_TOAST_HTML}
 				<div class="flex items-center gap-2">
 					<button type="button" onclick="submitUpdateTgSecret()" class="px-3 py-1 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-bold transition cursor-pointer">ذخیره سکرت</button>
 					<button type="button" onclick="toggleEditTgSecret(false)" class="px-3 py-1 bg-gray-200 dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 rounded-lg text-xs font-bold cursor-pointer">انصراف</button>
+				</div>
+				</div>
 				</div>
 			</div>
 			<div class="p-3 bg-sky-50/60 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/40 rounded-xl space-y-2">
@@ -9060,8 +9307,9 @@ ${COMMON_TOAST_HTML}
 					</div>
 					<svg id="rocket-adv-chevron" class="w-4 h-4 text-gray-500 dark:text-zinc-400 transition-transform duration-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 				</button>
-				<div id="rocket-adv-content" class="transition-all duration-300 ease-in-out overflow-hidden max-h-0 opacity-0 pointer-events-none">
-					<div class="p-3.5 border-t border-gray-200/80 dark:border-amoled-border bg-white/80 dark:bg-amoled-card/80 space-y-2.5">
+				<div id="rocket-adv-content" class="zeus-acc">
+					<div class="zeus-acc-inner">
+					<div class="zeus-acc-body p-3.5 border-t border-gray-200/80 dark:border-amoled-border bg-white/80 dark:bg-amoled-card/80 space-y-2.5">
 						<label class="flex items-center justify-between gap-3 cursor-pointer select-none">
 							<div class="flex items-center gap-2 min-w-0">
 								<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
@@ -9076,6 +9324,7 @@ ${COMMON_TOAST_HTML}
 							با فعال بودن این گزینه، در صورت قطعی پروکسی، اتصال شما به‌صورت خودکار به پروکسی سالم جدیدی منتقل می‌شود. اولویت انتخاب با کشور تعیین‌شده توسط شماست؛ <span class="text-amber-600 dark:text-amber-400 font-bold">اما ممکن است در صورت نبود پروکسی سالم در آن کشور، به‌ناچار <span class="text-red-600 dark:text-red-400 font-black">کشور دیگری</span> جایگزین شود.</span>
 						</p>
 					</div>
+					</div>
 				</div>
 			</div>
 			<button id="rocket-submit-btn" onclick="executeRocketCreate()" class="w-full py-2.5 bg-transparent border-2 border-orange-600 text-orange-700 hover:bg-orange-900/20 hover:text-orange-800 dark:border-orange-500 dark:text-orange-500 dark:hover:bg-orange-900/40 dark:hover:text-orange-400 font-black rounded-xl text-xs sm:text-sm transition shadow-lg">شروع اسکن و ساخت</button>
@@ -9085,7 +9334,7 @@ ${COMMON_TOAST_HTML}
 </div>
 <div id="placement-modal" class="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
 	<div class="w-full max-w-2xl bg-white dark:bg-amoled-card border border-cyan-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200">
-		<div class="flex justify-between items-center px-5 pt-5 pb-3 border-b border-gray-200 dark:border-amoled-border flex-shrink-0">
+		<div class="flex justify-between items-center px-5 py-3 border-b border-gray-200 dark:border-amoled-border flex-shrink-0">
 			<div class="flex items-center gap-2">
 				<div class="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shadow-sm">
 					<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
@@ -9096,10 +9345,10 @@ ${COMMON_TOAST_HTML}
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
-		<div class="p-5 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<p class="text-[11px] text-gray-600 dark:text-gray-400 mb-4 font-medium leading-relaxed">میتوانید لوکیشن کانفیگ های مستقیم 🌐 را تغییر دهید</p>
-		<div class="flex flex-col sm:flex-row gap-3 mb-5">
-			<label class="flex-1 flex items-center justify-between p-3 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-xl cursor-pointer hover:border-purple-500 transition select-none placement-mode-label ring-2 ring-purple-500 border-purple-500 bg-purple-50 dark:bg-purple-900/20">
+		<div class="p-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
+		<p class="text-[11px] text-gray-600 dark:text-gray-400 mb-2.5 font-medium leading-relaxed">میتوانید لوکیشن کانفیگ های مستقیم 🌐 را تغییر دهید</p>
+		<div class="flex flex-col sm:flex-row gap-2.5 mb-3">
+			<label class="flex-1 flex items-center justify-between p-2.5 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-xl cursor-pointer hover:border-purple-500 transition select-none placement-mode-label ring-2 ring-purple-500 border-purple-500 bg-purple-50 dark:bg-purple-900/20">
 				<div class="flex items-center gap-2">
 					<div class="w-8 h-8 rounded-lg bg-purple-500/20 text-purple-600 dark:text-purple-400 flex items-center justify-center"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg></div>
 					<div class="text-right">
@@ -9109,7 +9358,7 @@ ${COMMON_TOAST_HTML}
 				</div>
 				<input type="radio" name="placement-mode" value="smart" checked class="peer sr-only" onchange="togglePlacementManualMode()">
 			</label>
-			<label class="flex-1 flex items-center justify-between p-3 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-xl cursor-pointer hover:border-cyan-500 transition select-none placement-mode-label">
+			<label class="flex-1 flex items-center justify-between p-2.5 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-xl cursor-pointer hover:border-cyan-500 transition select-none placement-mode-label">
 				<div class="flex items-center gap-2">
 					<div class="w-8 h-8 rounded-lg bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 flex items-center justify-center"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg></div>
 					<div class="text-right">
@@ -9120,8 +9369,10 @@ ${COMMON_TOAST_HTML}
 				<input type="radio" name="placement-mode" value="manual" class="peer sr-only" onchange="togglePlacementManualMode()">
 			</label>
 		</div>
-		<div id="placement-manual-section" class="hidden transition-all duration-300 opacity-0 transform -translate-y-2">
-			<div class="grid grid-cols-3 gap-2 mb-3">
+		<div id="placement-manual-section" class="zeus-acc">
+			<div class="zeus-acc-inner">
+			<div class="zeus-acc-body">
+			<div class="grid grid-cols-3 gap-2 mb-2.5">
 				<label class="flex items-center justify-center gap-1.5 p-2 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg cursor-pointer hover:border-cyan-500 transition select-none placement-provider-label ring-2 ring-cyan-500 border-cyan-500 bg-cyan-50 dark:bg-cyan-900/20">
 					<input type="radio" name="placement-provider" value="GCP" checked class="peer sr-only" onchange="renderPlacementRegions()">
 					<div class="flex items-center">
@@ -9156,18 +9407,20 @@ ${COMMON_TOAST_HTML}
 					</div>
 				</label>
 			</div>
-			<div class="bg-gray-50 dark:bg-amoled-input/30 border border-gray-200 dark:border-amoled-border rounded-xl p-2.5 mb-4">
-				<div class="grid grid-cols-2 md:grid-cols-3 gap-2 mb-2 pb-2 border-b border-gray-200 dark:border-amoled-border px-2 text-[10px] font-bold text-gray-500 dark:text-gray-400 text-center items-center justify-center">
+			<div class="bg-gray-50 dark:bg-amoled-input/30 border border-gray-200 dark:border-amoled-border rounded-xl p-2 mb-2.5">
+				<div class="grid grid-cols-2 md:grid-cols-3 gap-2 mb-1.5 pb-1.5 border-b border-gray-200 dark:border-amoled-border px-2 text-[10px] font-bold text-gray-500 dark:text-gray-400 text-center items-center justify-center">
 					<div class="hidden md:block">آیدی ریجن</div>
 					<div>کشور</div>
 					<div>شهر</div>
 				</div>
-				<div id="placement-regions-list" class="flex flex-col gap-1.5 max-h-60 sm:max-h-64 overflow-y-auto custom-scrollbar px-1 overscroll-contain touch-pan-y">
+				<div id="placement-regions-list" class="flex flex-col gap-1.5 max-h-[178px] sm:max-h-[222px] overflow-y-auto custom-scrollbar p-1 overscroll-contain touch-pan-y">
 				</div>
+			</div>
+			</div>
 			</div>
 		</div>
 		<input type="hidden" id="selected-placement-region" value="smart">
-		<button id="placement-submit-btn" onclick="submitPlacement(document.getElementById('selected-placement-region').value)" class="w-full py-3.5 bg-cyan-600 hover:bg-cyan-700 text-white font-black rounded-xl text-xs sm:text-sm transition shadow-lg flex items-center justify-center gap-2 mt-2">
+		<button id="placement-submit-btn" onclick="submitPlacement(document.getElementById('selected-placement-region').value)" class="w-full py-3 bg-cyan-600 hover:bg-cyan-700 text-white font-black rounded-xl text-xs sm:text-sm transition shadow-lg flex items-center justify-center gap-2 mt-1">
 			<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
 			اعمال تغییرات و دیپلوی
 		</button>
@@ -9306,7 +9559,7 @@ ${COMMON_TOAST_HTML}
 							if (res.ok) { successCount++; window.selectedUsernames.delete(uname); }
 						} catch(e) {}
 					}));
-					alert('✅ عملیات حذف گروهی انجام شد. ' + successCount + ' کاربر با موفقیت حذف شدند.');
+					alert('عملیات حذف گروهی انجام شد. ' + successCount + ' کاربر با موفقیت حذف شدند.');
 				} finally {
 					buttons.forEach(btn => btn.disabled = false);
 					updateBulkActionsBar();
@@ -9340,7 +9593,7 @@ ${COMMON_TOAST_HTML}
 							} catch(e) {}
 						} else { successCount++; }
 					}));
-					alert('✅ عملیات ' + actionText + ' با موفقیت برای تمامی کاربران واجد شرایط اعمال شد.');
+					alert('عملیات ' + actionText + ' با موفقیت برای تمامی کاربران واجد شرایط اعمال شد.');
 				} finally {
 					buttons.forEach(btn => btn.disabled = false);
 					updateBulkActionsBar();
@@ -9377,7 +9630,7 @@ ${COMMON_TOAST_HTML}
 							}
 						} catch(e) {}
 					}));
-					alert('✅ عملیات ریست گروهی ' + actionName + ' با موفقیت برای ' + successCount + ' کاربر اعمال شد.');
+					alert('عملیات ریست گروهی ' + actionName + ' با موفقیت برای ' + successCount + ' کاربر اعمال شد.');
 				} finally {
 					buttons.forEach(btn => btn.disabled = false);
 					updateBulkActionsBar();
@@ -9452,7 +9705,7 @@ ${COMMON_TOAST_HTML}
 					const selected = lines.slice(0, count);
 					textArea.value = selected.join('\\n');
 					localStorage.setItem(isDom ? 'zeus_ech_doms' : 'zeus_ech_dns', textArea.value);
-					if (typeof showToast === 'function') { showToast('✅ تعداد ' + selected.length + ' ' + nameFa + ' با موفقیت لود شد.'); }
+					if (typeof showToast === 'function') { showToast('تعداد ' + selected.length + ' ' + nameFa + ' با موفقیت لود شد.'); }
 				}
 			} catch (e) {
 				alert('❌ خطا در دریافت مقادیر از ' + filename);
@@ -9481,7 +9734,7 @@ ${COMMON_TOAST_HTML}
 				}
 			}
 			document.getElementById('input-ech-value').value = results.join('\\n');
-			if (typeof showToast === 'function') { showToast('✅ ترکیب‌ها با موفقیت ساخته شدند (' + results.length + ' مورد)'); }
+			if (typeof showToast === 'function') { showToast('ترکیب‌ها با موفقیت ساخته شدند (' + results.length + ' مورد)'); }
 		}
 		function toggleSettingsModal(show) { setModalState('settings-modal', show); }
 		window.toggleAutoResetInputs = function(show) {
@@ -9589,19 +9842,51 @@ ${COMMON_TOAST_HTML}
 				return '<button type="button" data-preset="' + val + '" onclick="applyDialModePreset(this.dataset.preset)" title="' + val + '" class="' + cls + '" dir="ltr">' + val + '</button>';
 			}).join('');
 		};
+		window._zeusAccSeqMap = window._zeusAccSeqMap || new WeakMap();
+		window.setZeusAccordion = function(containerOrId, iconOrId, open, instant = false) {
+			const el = typeof containerOrId === 'string' ? document.getElementById(containerOrId) : containerOrId;
+			const icon = typeof iconOrId === 'string' ? document.getElementById(iconOrId) : iconOrId;
+			if (!el) return;
+			const shouldOpen = Boolean(open);
+			const seq = (window._zeusAccSeqMap.get(el) || 0) + 1;
+			window._zeusAccSeqMap.set(el, seq);
+			if (el._zeusAccTimer) {
+				clearTimeout(el._zeusAccTimer);
+				el._zeusAccTimer = null;
+			}
+			if (icon) icon.classList.toggle('rotate-180', shouldOpen);
+			if (instant) {
+				el.style.transition = 'none';
+				el.classList.toggle('is-open', shouldOpen);
+				el.classList.toggle('is-settled', shouldOpen);
+				void el.offsetHeight;
+				el.style.transition = '';
+				return;
+			}
+			if (shouldOpen) {
+				el.classList.remove('is-settled');
+				el.classList.add('is-open');
+				el._zeusAccTimer = setTimeout(() => {
+					el._zeusAccTimer = null;
+					if (window._zeusAccSeqMap.get(el) === seq && el.classList.contains('is-open')) {
+						el.classList.add('is-settled');
+					}
+				}, 320);
+			} else {
+				if (el.classList.contains('is-settled')) {
+					el.classList.remove('is-settled');
+					void el.offsetHeight;
+				}
+				el.classList.remove('is-open');
+			}
+		};
 		window.toggleDialModePresetsAccordion = function(forceState) {
 			const body = document.getElementById('dialmode-presets-container');
 			const icon = document.getElementById('dialmode-presets-icon');
 			if (!body) return;
-			const shouldOpen = typeof forceState === 'boolean' ? forceState : body.classList.contains('hidden');
-			if (shouldOpen) {
-				window.renderDialModePresets();
-				body.classList.remove('hidden');
-				if (icon) icon.classList.add('rotate-180');
-			} else {
-				body.classList.add('hidden');
-				if (icon) icon.classList.remove('rotate-180');
-			}
+			const shouldOpen = typeof forceState === 'boolean' ? forceState : !body.classList.contains('is-open');
+			if (shouldOpen) window.renderDialModePresets();
+			window.setZeusAccordion(body, icon, shouldOpen);
 		};
 		window.toggleDialModeSettingsInputs = function(show, silent = false) {
 			const container = document.getElementById('dialmode-settings-container');
@@ -9609,15 +9894,13 @@ ${COMMON_TOAST_HTML}
 			const dialInput = document.getElementById('input-dial-mode');
 			if (container) {
 				if (show) {
-					container.classList.remove('opacity-50', 'pointer-events-none', 'hidden');
-					if (icon) icon.classList.add('rotate-180');
+					window.setZeusAccordion(container, icon, true, silent);
 					if (dialInput && !dialInput.value.trim()) dialInput.value = DEFAULT_DIAL_MODE;
 					window.renderDialModePresets();
 					window.disableOtherOptimizationModes('dialmode');
 					window.enforceDialModeTlsOnlyPorts(!silent);
 				} else {
-					container.classList.add('opacity-50', 'pointer-events-none', 'hidden');
-					if (icon) icon.classList.remove('rotate-180');
+					window.setZeusAccordion(container, icon, false, silent);
 					window.toggleDialModePresetsAccordion(false);
 					window.setNonTlsPortsState(false);
 				}
@@ -9639,22 +9922,16 @@ ${COMMON_TOAST_HTML}
 			const container = document.getElementById('advanced-settings-container');
 			const icon = document.getElementById('advanced-settings-icon');
 			if (container) {
-				if (show) {
-					container.classList.remove('opacity-50', 'pointer-events-none', 'hidden');
-					if (icon) icon.classList.add('rotate-180');
-					window.disableOtherOptimizationModes('adv');
-				} else { container.classList.add('opacity-50', 'pointer-events-none', 'hidden'); if (icon) icon.classList.remove('rotate-180'); }
+				window.setZeusAccordion(container, icon, show);
+				if (show) window.disableOtherOptimizationModes('adv');
 			}
 		};
 		window.toggleEchSettingsInputs = function(show) {
 			const container = document.getElementById('ech-settings-container');
 			const icon = document.getElementById('ech-settings-icon');
 			if (container) {
-				if (show) {
-					container.classList.remove('opacity-50', 'pointer-events-none', 'hidden');
-					if (icon) icon.classList.add('rotate-180');
-					window.disableOtherOptimizationModes('ech');
-				} else { container.classList.add('opacity-50', 'pointer-events-none', 'hidden'); if (icon) icon.classList.remove('rotate-180'); }
+				window.setZeusAccordion(container, icon, show);
+				if (show) window.disableOtherOptimizationModes('ech');
 			}
 		};
 		window.applyFragPreset = function(op, btnEl) {
@@ -9698,35 +9975,123 @@ ${COMMON_TOAST_HTML}
 			const container = document.getElementById('frag-inputs-container');
 			const icon = document.getElementById('frag-settings-icon');
 			if (container) {
-				if (show) {
-					container.classList.remove('hidden', 'opacity-50', 'pointer-events-none');
-					if (icon) icon.classList.add('rotate-180');
-					window.disableOtherOptimizationModes('frag');
-				} else { container.classList.add('hidden', 'opacity-50', 'pointer-events-none'); if (icon) icon.classList.remove('rotate-180'); }
+				window.setZeusAccordion(container, icon, show);
+				if (show) window.disableOtherOptimizationModes('frag');
 			}
 		};
-		window.switchUserTab = function(tabId) {
+		window._activeUserTabId = 'tab-user-info';
+		window._tabAnimTimer = null;
+		window.updateUserTabIndicator = function(btn, instant = false) {
+			const ind = document.getElementById('user-tab-indicator');
+			if (!ind || !btn) return;
+			const applyPos = () => {
+				ind.style.width = btn.offsetWidth + 'px';
+				ind.style.height = btn.offsetHeight + 'px';
+				ind.style.transform = 'translate3d(' + btn.offsetLeft + 'px, ' + btn.offsetTop + 'px, 0)';
+				ind.style.opacity = '1';
+			};
+			if (instant) {
+				ind.style.transition = 'none';
+				applyPos();
+				void ind.offsetWidth;
+				ind.style.transition = '';
+			} else {
+				applyPos();
+			}
+		};
+		window.addEventListener('resize', () => {
+			const modal = document.getElementById('user-modal');
+			if (modal && !modal.classList.contains('pointer-events-none')) {
+				const activeBtn = document.querySelector('#user-modal-tabs-track .user-modal-tab-btn.active');
+				if (activeBtn) window.updateUserTabIndicator(activeBtn, true);
+			}
+		});
+		window.switchUserTab = function(tabId, instant = false) {
 			const tabs = [{ id: 'tab-user-info', btn: 'tab-btn-user-info'}, { id: 'tab-ports-network', btn: 'tab-btn-ports-network'}, { id: 'tab-proxy-settings', btn: 'tab-btn-proxy-settings' }];
+			const prevId = window._activeUserTabId || 'tab-user-info';
+			const prevIdx = tabs.findIndex(t => t.id === prevId);
+			const nextIdx = tabs.findIndex(t => t.id === tabId);
+			if (nextIdx === -1) return;
+			const stage = document.getElementById('user-tabs-stage');
+			const scrollBody = document.getElementById('user-modal-scroll-body');
+			const userModal = document.getElementById('user-modal');
+			const isModalVisible = Boolean(userModal && !userModal.classList.contains('pointer-events-none'));
+			const shouldAnimate = !instant && isModalVisible && prevId !== tabId && prevIdx !== -1;
+			if (window._tabAnimTimer) {
+				clearTimeout(window._tabAnimTimer);
+				window._tabAnimTimer = null;
+			}
+			if (stage) stage.classList.remove('is-animating');
 			tabs.forEach(t => {
 				const panel = document.getElementById(t.id);
 				const btn = document.getElementById(t.btn);
-				if (panel) {
-					if (t.id === tabId) {
-						panel.classList.remove('hidden');
-					} else { panel.classList.add('hidden'); }
+				if (panel && (!shouldAnimate || (t.id !== prevId && t.id !== tabId))) {
+					panel.classList.remove('zeus-tab-leaving');
+					panel.style.transition = '';
+					panel.style.transform = '';
+					panel.style.opacity = '';
+					panel.style.position = '';
+					panel.style.zIndex = '';
+					panel.classList.toggle('hidden', t.id !== tabId);
 				}
 				if (btn) {
 					if (t.id === tabId) {
-						btn.className = 'user-modal-tab-btn active flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition text-center sm:text-right cursor-pointer select-none bg-blue-600/10 dark:bg-blue-500/15 border border-blue-500/30 text-blue-600 dark:text-blue-400 font-bold shadow-sm';
+						btn.className = 'user-modal-tab-btn active relative z-10 flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition-colors duration-200 text-center sm:text-right cursor-pointer select-none bg-transparent border border-transparent text-blue-600 dark:text-blue-400 font-bold';
 						const iconBox = btn.querySelector('div.flex-shrink-0');
-						if (iconBox) iconBox.className = 'flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-blue-500/15 dark:bg-blue-400/20 text-blue-600 dark:text-blue-300';
+						if (iconBox) iconBox.className = 'flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-blue-500/15 dark:bg-blue-400/20 text-blue-600 dark:text-blue-300 transition-colors duration-200';
+						window.updateUserTabIndicator(btn, instant || !isModalVisible);
 					} else {
-						btn.className = 'user-modal-tab-btn flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition text-center sm:text-right cursor-pointer select-none bg-transparent hover:bg-gray-100 dark:hover:bg-zinc-800/60 border border-transparent text-gray-600 dark:text-zinc-400 font-medium';
+						btn.className = 'user-modal-tab-btn relative z-10 flex-1 md:flex-initial flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 p-1.5 sm:p-3 rounded-xl transition-colors duration-200 text-center sm:text-right cursor-pointer select-none bg-transparent hover:bg-gray-100 dark:hover:bg-zinc-800/60 border border-transparent text-gray-600 dark:text-zinc-400 font-medium';
 						const iconBox = btn.querySelector('div.flex-shrink-0');
-						if (iconBox) iconBox.className = 'flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-gray-200/60 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400';
+						if (iconBox) iconBox.className = 'flex-shrink-0 w-4 h-4 sm:w-8 sm:h-8 rounded sm:rounded-lg flex items-center justify-center bg-gray-200/60 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 transition-colors duration-200';
 					}
 				}
 			});
+			window._activeUserTabId = tabId;
+			if (shouldAnimate) {
+				const prevPanel = document.getElementById(prevId);
+				const nextPanel = document.getElementById(tabId);
+				if (prevPanel && nextPanel) {
+					const dir = nextIdx > prevIdx ? 1 : -1;
+					const isMobile = window.innerWidth < 768;
+					const enterOffset = isMobile ? ('translate3d(' + (-34 * dir) + 'px, 0, 0)') : ('translate3d(0, ' + (22 * dir) + 'px, 0)');
+					const leaveOffset = isMobile ? ('translate3d(' + (34 * dir) + 'px, 0, 0)') : ('translate3d(0, ' + (-22 * dir) + 'px, 0)');
+					if (stage) stage.classList.add('is-animating');
+					if (scrollBody && scrollBody.scrollTop > 0) scrollBody.scrollTop = 0;
+					prevPanel.classList.remove('hidden');
+					prevPanel.classList.add('zeus-tab-leaving');
+					prevPanel.style.transition = 'none';
+					prevPanel.style.opacity = '1';
+					prevPanel.style.transform = 'translate3d(0, 0, 0)';
+					nextPanel.classList.remove('hidden', 'zeus-tab-leaving');
+					nextPanel.style.position = 'relative';
+					nextPanel.style.zIndex = '2';
+					nextPanel.style.transition = 'none';
+					nextPanel.style.opacity = '0';
+					nextPanel.style.transform = enterOffset;
+					void nextPanel.offsetWidth;
+					const timing = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease';
+					prevPanel.style.transition = timing;
+					prevPanel.style.opacity = '0';
+					prevPanel.style.transform = leaveOffset;
+					nextPanel.style.transition = timing;
+					nextPanel.style.opacity = '1';
+					nextPanel.style.transform = 'translate3d(0, 0, 0)';
+					window._tabAnimTimer = setTimeout(() => {
+						window._tabAnimTimer = null;
+						if (stage) stage.classList.remove('is-animating');
+						prevPanel.classList.remove('zeus-tab-leaving');
+						prevPanel.classList.add('hidden');
+						[prevPanel, nextPanel].forEach(el => {
+							el.style.transition = '';
+							el.style.transform = '';
+							el.style.opacity = '';
+							el.style.position = '';
+							el.style.zIndex = '';
+						});
+					}, 300);
+				}
+			}
 			if (tabId === 'tab-proxy-settings') {
 				const testBtn = document.getElementById('test-direct-btn');
 				if (testBtn && !testBtn.disabled) { if (typeof window.testDirectPing === 'function') window.testDirectPing(); }
@@ -9746,7 +10111,13 @@ ${COMMON_TOAST_HTML}
 		}
 		function toggleModal(show) {
 			setModalState('user-modal', show);
-			if (typeof window.switchUserTab === 'function') window.switchUserTab('tab-user-info');
+			if (typeof window.switchUserTab === 'function') window.switchUserTab('tab-user-info', true);
+			if (show) {
+				requestAnimationFrame(() => {
+					const activeBtn = document.querySelector('#user-modal-tabs-track .user-modal-tab-btn.active');
+					if (activeBtn && typeof window.updateUserTabIndicator === 'function') window.updateUserTabIndicator(activeBtn, true);
+				});
+			}
 			if (!show) {
 				resetUserModalAsyncState();
 				window.proxyFieldsData = [""];
@@ -9828,6 +10199,7 @@ ${COMMON_TOAST_HTML}
 			if (window.isQuickCreateLocked) { showToast('⏳ لطفاً ۵ ثانیه صبر کنید...', 'error'); return; }
 			window.isQuickCreateLocked = true;
 			btn.disabled = true;
+			setTimeout(() => { if (btn && typeof btn.blur === 'function') btn.blur(); }, 0);
 			const icon = btn.querySelector('svg');
 			if (icon) { icon.classList.add('animate-spin'); icon.classList.remove('group-hover:rotate-12'); }
 			try {
@@ -9835,9 +10207,11 @@ ${COMMON_TOAST_HTML}
 				let randStr = '';
 				for (let i = 0; i < 8; i++) randStr += chars.charAt(Math.floor(Math.random() * chars.length));
 				const username = randStr;
-				let panelIso = "";
+				let panelIso = window.currentPanelPlacementIso !== undefined
+					? window.currentPanelPlacementIso
+					: resolvePanelPlacementIso(localStorage.getItem('zeus_cached_placement') || '');
 				try {
-					const pRes = await fetch('/api/placement-status');
+					const pRes = await fetch('/api/placement-status', { cache: 'no-store' });
 					if (pRes.ok) {
 						const pData = await pRes.json();
 						let currentRegion = String(pData.placement || "smart").trim().toLowerCase();
@@ -9897,8 +10271,16 @@ ${COMMON_TOAST_HTML}
 					})
 				});
 				if (response.ok) {
-					showToast('✅ کاربر مستقیم (بدون پروکسی) با موفقیت ایجاد شد.');
-					await loadUsers(true);
+					const createData = await response.json().catch(() => ({}));
+					showToast('کاربر مستقیم (بدون پروکسی) با موفقیت ایجاد شد.');
+					if (createData && createData.user && typeof upsertLocalUserAndRender === 'function') {
+						upsertLocalUserAndRender(createData.user);
+					}
+					if (typeof syncUsersWithRetry === 'function') {
+						await syncUsersWithRetry(username);
+					} else {
+						await loadUsers(true, true);
+					}
 				} else { const errData = await response.json(); alert('خطا: ' + (errData.error || 'عملیات ناموفق بود')); }
 			} catch (err) {
 				alert('خطا در برقراری ارتباط با سرور');
@@ -9906,6 +10288,7 @@ ${COMMON_TOAST_HTML}
 				setTimeout(() => {
 					window.isQuickCreateLocked = false;
 					btn.disabled = false;
+					if (typeof btn.blur === 'function') btn.blur();
 					if (icon) { icon.classList.remove('animate-spin'); icon.classList.add('group-hover:rotate-12'); }
 				}, 1000); 
 			}
@@ -9914,6 +10297,7 @@ ${COMMON_TOAST_HTML}
 			if (window.isQuickCreateLocked) { showToast('⏳ لطفاً ۵ ثانیه صبر کنید...', 'error'); return; }
 			window.isQuickCreateLocked = true;
 			btn.disabled = true;
+			setTimeout(() => { if (btn && typeof btn.blur === 'function') btn.blur(); }, 0);
 			const icon = btn.querySelector('svg');
 			if (icon) { icon.classList.add('animate-spin'); icon.classList.remove('group-hover:rotate-12'); }
 			try {
@@ -9932,8 +10316,6 @@ ${COMMON_TOAST_HTML}
 				}
 				if (vipCountries.length < 1) {
 					alert('خطا: مخزن VIP شما در دسترس نیست یا ارتباط سرور کلودفلر قطع است.');
-					btn.disabled = false;
-					if (icon) { icon.classList.remove('animate-spin'); icon.classList.add('group-hover:rotate-12'); }
 					return;
 				}
 				for (let i = vipCountries.length - 1; i > 0; i--) {
@@ -9997,8 +10379,6 @@ ${COMMON_TOAST_HTML}
 				controller.abort(); 
 				if (successProxies.length === 0) {
 					alert('خطا: هیچ پروکسی سالمی در زمان مجاز یافت نشد.');
-					btn.disabled = false;
-					if (icon) { icon.classList.remove('animate-spin'); icon.classList.add('group-hover:rotate-12'); }
 					return;
 				}
 				successProxies.sort((a, b) => a.ping - b.ping);
@@ -10037,8 +10417,16 @@ ${COMMON_TOAST_HTML}
 					})
 				});
 				if (response.ok) {
-					showToast('✅ کاربر مولتی لوکیشن با موفقیت ایجاد شد.');
-					await loadUsers(true);
+					const createData = await response.json().catch(() => ({}));
+					showToast('کاربر مولتی لوکیشن با موفقیت ایجاد شد.');
+					if (createData && createData.user && typeof upsertLocalUserAndRender === 'function') {
+						upsertLocalUserAndRender(createData.user);
+					}
+					if (typeof syncUsersWithRetry === 'function') {
+						await syncUsersWithRetry(username);
+					} else {
+						await loadUsers(true, true);
+					}
 				} else { const errData = await response.json(); alert('خطا: ' + (errData.error || 'عملیات ناموفق بود')); }
 			} catch (err) {
 				alert('خطا در برقراری ارتباط با سرور');
@@ -10046,6 +10434,7 @@ ${COMMON_TOAST_HTML}
 				setTimeout(() => {
 					window.isQuickCreateLocked = false;
 					btn.disabled = false;
+					if (typeof btn.blur === 'function') btn.blur();
 					if (icon) { icon.classList.remove('animate-spin'); icon.classList.add('group-hover:rotate-12'); }
 				}, 1000); 
 			}
@@ -10057,9 +10446,22 @@ function setTgProxyActiveView(view) {
 	const loadingEl = document.getElementById('tg-modal-loading');
 	const createView = document.getElementById('tg-create-view');
 	const manageView = document.getElementById('tg-manage-view');
-	if (loadingEl) loadingEl.classList.toggle('hidden', view !== 'loading');
-	if (createView) createView.classList.toggle('hidden', view !== 'create');
-	if (manageView) manageView.classList.toggle('hidden', view !== 'manage');
+	const views = [
+		{ name: 'loading', el: loadingEl },
+		{ name: 'create', el: createView },
+		{ name: 'manage', el: manageView }
+	];
+	views.forEach(v => {
+		if (!v.el) return;
+		const wasHidden = v.el.classList.contains('hidden');
+		const shouldShow = v.name === view;
+		v.el.classList.toggle('hidden', !shouldShow);
+		if (shouldShow && wasHidden && v.name !== 'loading') {
+			v.el.classList.remove('zeus-fade-slide');
+			void v.el.offsetWidth;
+			v.el.classList.add('zeus-fade-slide');
+		}
+	});
 }
 function toggleTgProxyModal(show) {
 	setModalState('tg-proxy-modal', show);
@@ -10178,7 +10580,7 @@ async function loadTgProxyStatus(isSilent = false) {
 		} else {
 			setTgProxyActiveView('create');
 			const editBox = document.getElementById('tg-secret-edit-box');
-			if (editBox) editBox.classList.add('hidden');
+			if (editBox) editBox.classList.remove('is-open');
 			const linkInput = document.getElementById('tg-proxy-link-input');
 			if (linkInput) linkInput.value = '';
 			const nameInput = document.getElementById('tg-input-name');
@@ -10262,7 +10664,7 @@ async function toggleTgProxyRunning() {
 		});
 		const result = await res.json();
 		if (!res.ok || !result.success) throw new Error(result.error || 'خطا در تغییر وضعیت');
-		if (typeof showToast === 'function') { showToast(willEnable ? '✅ پروکسی با موفقیت فعال شد' : '⏸️ پروکسی متوقف شد', 'info'); }
+		if (typeof showToast === 'function') { showToast(willEnable ? 'پروکسی با موفقیت فعال شد' : '⏸️ پروکسی متوقف شد', 'info'); }
 		await loadTgProxyStatus();
 	} catch (err) {
 		if (typeof showToast === 'function') showToast(err.message, 'error');
@@ -10271,12 +10673,12 @@ async function toggleTgProxyRunning() {
 function toggleEditTgSecret(show) {
 	const box = document.getElementById('tg-secret-edit-box');
 	if (!box) return;
-	const isShown = show !== undefined ? show : box.classList.contains('hidden');
+	const isShown = show !== undefined ? show : !box.classList.contains('is-open');
+	window.setZeusAccordion(box, null, isShown);
 	if (isShown) {
-		box.classList.remove('hidden');
 		const input = document.getElementById('tg-new-secret-input');
 		if (input && window.currentTgProxyData) input.value = window.currentTgProxyData.secret || '';
-	} else { box.classList.add('hidden'); }
+	}
 }
 async function submitUpdateTgSecret() {
 	const input = document.getElementById('tg-new-secret-input');
@@ -10427,7 +10829,9 @@ const PLACEMENT_DATA = {
 			if (iso) return '<span class="fi fi-' + iso.toLowerCase() + ' text-sm rounded-sm shadow-sm leading-none"></span>';
 			return globeSvg;
 		}
+		window.placementCapsuleSeq = 0;
 		async function updatePlacementCapsuleUI() {
+			const capsuleSeq = ++window.placementCapsuleSeq;
 			try {
 				const cached = localStorage.getItem('zeus_cached_placement');
 				if (cached) {
@@ -10437,9 +10841,11 @@ const PLACEMENT_DATA = {
 					const el = document.getElementById('placement-flag-emoji');
 					if (el) el.innerHTML = getPlacementEmoji(cached);
 				}
-				const res = await fetch('/api/placement-status');
+				const res = await fetch('/api/placement-status', { cache: 'no-store' });
+				if (capsuleSeq !== window.placementCapsuleSeq) return;
 				if (res.ok) {
 					const data = await res.json();
+					if (capsuleSeq !== window.placementCapsuleSeq) return;
 					if (data && data.placement) {
 						localStorage.setItem('zeus_cached_placement', data.placement);
 						const cleanPlc = String(data.placement).trim().toLowerCase();
@@ -10451,6 +10857,29 @@ const PLACEMENT_DATA = {
 				}
 			} catch(e) {}
 		}
+		window.applyLocalPlacementUpdate = function(regionValue, isoCode) {
+			window.placementCapsuleSeq = (window.placementCapsuleSeq || 0) + 1;
+			localStorage.setItem('zeus_cached_placement', regionValue);
+			window.currentPanelPlacementIso = isoCode;
+			const flagEl = document.getElementById('placement-flag-emoji');
+			if (flagEl) flagEl.innerHTML = getPlacementEmoji(regionValue);
+			if (Array.isArray(window.allUsers)) {
+				for (let i = 0; i < window.allUsers.length; i++) {
+					const u = window.allUsers[i];
+					if (u && u.enable_direct !== 0) {
+						u.user_proxy_iata = isoCode || null;
+					}
+				}
+			}
+			if (typeof filterAndRenderUsers === 'function' && window.allUsers) {
+				filterAndRenderUsers();
+			}
+			if (typeof syncUsersWithRetry === 'function') {
+				syncUsersWithRetry();
+			} else if (typeof loadUsers === 'function') {
+				loadUsers(true, true);
+			}
+		};
 		window.placementRequestSeq = 0;
 		window.placementAbortController = null;
 		window.placementManualHideTimer = null;
@@ -10552,7 +10981,12 @@ const PLACEMENT_DATA = {
 							const targetBtn = document.querySelector('.placement-region-btn[data-region="' + finalRegion + '"]');
 							if (targetBtn) {
 								targetBtn.click();
-								targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+								const regList = document.getElementById('placement-regions-list');
+								if (regList) {
+									const listRect = regList.getBoundingClientRect();
+									const btnRect = targetBtn.getBoundingClientRect();
+									regList.scrollTop += (btnRect.top - listRect.top) - Math.floor((regList.clientHeight - btnRect.height) / 2);
+								}
 							}
 						}, 150);
 					} else {
@@ -10573,8 +11007,6 @@ const PLACEMENT_DATA = {
 			}
 		}
 		function togglePlacementManualMode(immediate = false) {
-			if (window.placementManualHideTimer) { clearTimeout(window.placementManualHideTimer); window.placementManualHideTimer = null; }
-			if (window.placementManualShowTimer) { clearTimeout(window.placementManualShowTimer); window.placementManualShowTimer = null; }
 			const checkedInput = document.querySelector('input[name="placement-mode"]:checked');
 			const mode = checkedInput ? checkedInput.value : 'none';
 			const manualSection = document.getElementById('placement-manual-section');
@@ -10589,38 +11021,14 @@ const PLACEMENT_DATA = {
 				}
 			});
 			if (mode === 'manual') {
-				manualSection.classList.remove('hidden');
-				if (immediate) {
-					manualSection.classList.remove('opacity-0', '-translate-y-2');
-				} else {
-					window.placementManualShowTimer = setTimeout(() => {
-						window.placementManualShowTimer = null;
-						manualSection.classList.remove('opacity-0', '-translate-y-2');
-					}, 10);
-				}
+				window.setZeusAccordion(manualSection, null, true, immediate);
 				renderPlacementRegions();
 			} else if (mode === 'smart') {
-				manualSection.classList.add('opacity-0', '-translate-y-2');
-				if (immediate) {
-					manualSection.classList.add('hidden');
-				} else {
-					window.placementManualHideTimer = setTimeout(() => {
-						window.placementManualHideTimer = null;
-						manualSection.classList.add('hidden');
-					}, 300);
-				}
+				window.setZeusAccordion(manualSection, null, false, immediate);
 				hiddenInput.value = 'smart';
 				submitBtn.disabled = false;
 			} else {
-				manualSection.classList.add('opacity-0', '-translate-y-2');
-				if (immediate) {
-					manualSection.classList.add('hidden');
-				} else {
-					window.placementManualHideTimer = setTimeout(() => {
-						window.placementManualHideTimer = null;
-						manualSection.classList.add('hidden');
-					}, 300);
-				}
+				window.setZeusAccordion(manualSection, null, false, immediate);
 				hiddenInput.value = '';
 				submitBtn.disabled = true;
 			}
@@ -10685,14 +11093,9 @@ const PLACEMENT_DATA = {
 					return;
 				}
 				if (res.ok && data.success) {
-					localStorage.setItem('zeus_cached_placement', regionValue);
-					window.currentPanelPlacementIso = isoCode;
-					const flagEl = document.getElementById('placement-flag-emoji');
-					if (flagEl) flagEl.innerHTML = getPlacementEmoji(regionValue);
-					if (typeof loadUsers === 'function') loadUsers(true);
-					showToast('✅ ریجن جدید با موفقیت اعمال و ورکر دیپلوی شد! در حال رفرش...');
+					window.applyLocalPlacementUpdate(regionValue, isoCode);
+					showToast('ریجن جدید با موفقیت اعمال و ورکر دیپلوی شد!');
 					togglePlacementModal(false);
-					setTimeout(() => window.location.reload(), 3000);
 				} else { alert('❌ خطا در تغییر ریجن: ' + (data.error || 'ناشناخته')); }
 			} catch (err) {
 				alert('❌ خطا در ارتباط با سرور');
@@ -10706,22 +11109,14 @@ function toggleRocketAdvancedAccordion(forceState) {
 	const content = document.getElementById('rocket-adv-content');
 	const chevron = document.getElementById('rocket-adv-chevron');
 	if (!content) return;
-	const isClosed = content.classList.contains('max-h-0');
+	const isClosed = !content.classList.contains('is-open');
 	const shouldOpen = typeof forceState === 'boolean' ? forceState : isClosed;
-	if (shouldOpen) {
-		content.classList.remove('max-h-0', 'opacity-0', 'pointer-events-none');
-		content.classList.add('max-h-96', 'opacity-100', 'pointer-events-auto');
-		if (chevron) chevron.classList.add('rotate-180');
-		if (btn) btn.setAttribute('aria-expanded', 'true');
-	} else {
-		content.classList.remove('max-h-96', 'opacity-100', 'pointer-events-auto');
-		content.classList.add('max-h-0', 'opacity-0', 'pointer-events-none');
-		if (chevron) chevron.classList.remove('rotate-180');
-		if (btn) btn.setAttribute('aria-expanded', 'false');
-	}
+	window.setZeusAccordion(content, chevron, shouldOpen);
+	if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
 }
 async function openRocketModal(btn) {
 	if (window.isQuickCreateLocked) { showToast('⏳ لطفاً کمی صبر کنید...', 'error'); return; }
+	setTimeout(() => { if (btn && typeof btn.blur === 'function') btn.blur(); }, 0);
 	const reqSeq = ++window.rocketModalSeq;
 	activeRocketBtn = btn;
 	toggleRocketAdvancedAccordion(false);
@@ -10770,7 +11165,10 @@ async function executeRocketCreate() {
 	if (window.isQuickCreateLocked) return;
 	window.isQuickCreateLocked = true;
 	const btn = activeRocketBtn;
-	if (btn) btn.disabled = true;
+	if (btn) {
+		btn.disabled = true;
+		setTimeout(() => { if (btn && typeof btn.blur === 'function') btn.blur(); }, 0);
+	}
 	const icon = btn ? btn.querySelector('svg') : null;
 	if (icon) { icon.classList.add('animate-spin'); icon.classList.remove('group-hover:-translate-y-1', 'group-hover:translate-x-1'); }
 	try {
@@ -10838,8 +11236,16 @@ async function executeRocketCreate() {
 			})
 		});
 		if (response.ok) {
+			const createData = await response.json().catch(() => ({}));
 			showToast('🚀 کاربر تک کشوره با بهترین پینگ با موفقیت ایجاد شد.');
-			await loadUsers(true);
+			if (createData && createData.user && typeof upsertLocalUserAndRender === 'function') {
+				upsertLocalUserAndRender(createData.user);
+			}
+			if (typeof syncUsersWithRetry === 'function') {
+				await syncUsersWithRetry(username);
+			} else {
+				await loadUsers(true, true);
+			}
 		} else { const errData = await response.json(); alert('خطا: ' + (errData.error || 'عملیات ناموفق بود')); }
 	} catch(err) {
 		alert('خطا در برقراری ارتباط با سرور');
@@ -10848,6 +11254,7 @@ async function executeRocketCreate() {
 			window.isQuickCreateLocked = false;
 			if (btn) {
 				btn.disabled = false;
+				if (typeof btn.blur === 'function') btn.blur();
 				if (icon) { icon.classList.remove('animate-spin'); icon.classList.add('group-hover:-translate-y-1', 'group-hover:translate-x-1'); }
 			}
 		}, 1000);
@@ -11009,16 +11416,63 @@ async function executeRocketCreate() {
 		async function restartCore() { await handleCoreAction('restart'); }
 		const DEFAULT_USERS_LOADING_HTML = '<span class="text-gray-500 dark:text-gray-400">در حال بارگذاری کاربران...</span>';
 		window.loadUsersSeq = 0;
+		window.loadUsersExplicitSeq = 0;
 		window.loadUsersAbortController = null;
+		window.loadUsersInFlightPromise = null;
+		window.loadUsersInFlightStartedAt = 0;
 		window.loadUsersExplicitInFlight = false;
-		async function loadUsers(silent = false) {
-			if (window.isDraggingRow) return; 
-			if (silent && window.loadUsersExplicitInFlight) return;
+		function upsertLocalUserAndRender(newUser) {
+			if (!newUser || !newUser.username) return;
+			const list = Array.isArray(window.allUsers) ? [...window.allUsers] : [];
+			const idx = list.findIndex(u => u && u.username === newUser.username);
+			const normalized = {
+				is_online: 0,
+				online_count: 0,
+				used_gb: 0,
+				used_req: 0,
+				...newUser
+			};
+			if (idx >= 0) {
+				list[idx] = normalized;
+			} else {
+				list.unshift(normalized);
+			}
+			window.allUsers = list;
+			if (!window.lastServerTime) window.lastServerTime = Date.now();
+			const totalEl = document.getElementById('stat-total-users');
+			if (totalEl) totalEl.innerText = list.length;
+			if (typeof filterAndRenderUsers === 'function') filterAndRenderUsers();
+		}
+		async function syncUsersWithRetry(expectedUsername = null) {
+			const ok = await loadUsers(true, true);
+			const hasUser = !expectedUsername || (Array.isArray(window.allUsers) && window.allUsers.some(u => u && u.username === expectedUsername));
+			if (!ok || !hasUser) {
+				setTimeout(async () => {
+					const ok2 = await loadUsers(true, true);
+					const hasUser2 = !expectedUsername || (Array.isArray(window.allUsers) && window.allUsers.some(u => u && u.username === expectedUsername));
+					if (!ok2 || !hasUser2) {
+						setTimeout(() => loadUsers(true, true), 1500);
+					}
+				}, 600);
+			}
+		}
+		async function loadUsers(silent = false, force = false) {
+			if (force) window.isDraggingRow = false;
+			if (!force && window.isDraggingRow) return false; 
+			if (!force && silent && window.loadUsersExplicitInFlight) return false;
+			if (!force && window.loadUsersAbortController && window.loadUsersInFlightPromise) {
+				if ((Date.now() - (window.loadUsersInFlightStartedAt || 0)) < 12000) {
+					return window.loadUsersInFlightPromise;
+				}
+			}
+			const explicitSeq = !silent ? ++window.loadUsersExplicitSeq : 0;
 			if (!silent) window.loadUsersExplicitInFlight = true;
 			const reqSeq = ++window.loadUsersSeq;
-			if (window.loadUsersAbortController) { window.loadUsersAbortController.abort(); }
+			if (window.loadUsersAbortController) { try { window.loadUsersAbortController.abort(); } catch (_) {} }
 			const abortController = new AbortController();
 			window.loadUsersAbortController = abortController;
+			window.loadUsersInFlightStartedAt = Date.now();
+			const timeoutId = setTimeout(() => { try { abortController.abort(); } catch (_) {} }, 12000);
 			const loadingState = document.getElementById('loading-state');
 			const tableContainer = document.getElementById('users-table-container');
 			const emptyState = document.getElementById('empty-state');
@@ -11028,23 +11482,35 @@ async function executeRocketCreate() {
 				tableContainer.classList.add('hidden');
 				emptyState.classList.add('hidden');
 			}
-			try {
-				const res = await fetch('/api/users?t=' + Date.now(), { signal: abortController.signal });
-				if (reqSeq !== window.loadUsersSeq) return;
-				if (!res.ok) throw new Error();
-				const data = await res.json();
-				if (reqSeq !== window.loadUsersSeq) return;
-				renderUsersUI(data);
-			} catch (err) {
-				if (err && err.name === 'AbortError') return;
-				if (reqSeq !== window.loadUsersSeq) return;
-				if (!silent) { loadingState.innerHTML = '<span class="text-red-500">خطا در دریافت اطلاعات از سرور</span>'; }
-			} finally {
-				if (window.loadUsersAbortController === abortController) {
-					window.loadUsersAbortController = null;
-					if (!silent) window.loadUsersExplicitInFlight = false;
+			const runPromise = (async () => {
+				try {
+					const res = await fetch('/api/users?t=' + Date.now(), { cache: 'no-store', signal: abortController.signal });
+					if (reqSeq !== window.loadUsersSeq) return false;
+					if (!res.ok) throw new Error();
+					const data = await res.json();
+					if (reqSeq !== window.loadUsersSeq) return false;
+					renderUsersUI(data);
+					return true;
+				} catch (err) {
+					if (err && err.name === 'AbortError') return false;
+					if (reqSeq !== window.loadUsersSeq) return false;
+					if (!silent) { loadingState.innerHTML = '<span class="text-red-500">خطا در دریافت اطلاعات از سرور</span>'; }
+					return false;
+				} finally {
+					clearTimeout(timeoutId);
+					if (window.loadUsersAbortController === abortController) {
+						window.loadUsersAbortController = null;
+					}
+					if (window.loadUsersInFlightPromise === runPromise) {
+						window.loadUsersInFlightPromise = null;
+					}
+					if (!silent && window.loadUsersExplicitSeq === explicitSeq) {
+						window.loadUsersExplicitInFlight = false;
+					}
 				}
-			}
+			})();
+			window.loadUsersInFlightPromise = runPromise;
+			return runPromise;
 		}
 		function renderUsersUI(data) {
 			try {
@@ -11132,6 +11598,7 @@ async function executeRocketCreate() {
 				if (ls) ls.innerHTML = DEFAULT_USERS_LOADING_HTML;
 				filterAndRenderUsers();
 			} catch (err) {
+				console.error('renderUsersUI error:', err);
 				document.getElementById('loading-state').innerHTML = '<span class="text-red-500">خطا در پردازش اطلاعات کاربران</span>';
 			}
 		}
@@ -11183,10 +11650,11 @@ async function executeRocketCreate() {
 					const indexA = customOrder.indexOf(a.username);
 					const indexB = customOrder.indexOf(b.username);
 					if (indexA !== -1 && indexB !== -1) return indexA - indexB;
-					if (indexA !== -1) return -1;
-					if (indexB !== -1) return 1;
+					if (indexA === -1 && indexB === -1) return (b.id || 0) - (a.id || 0);
+					if (indexA === -1) return -1;
+					if (indexB === -1) return 1;
 				}
-				if (sortVal === 'newest') { return b.id - a.id; }
+				if (sortVal === 'newest') { return (b.id || 0) - (a.id || 0); }
 				if (sortVal === 'name') { return (a.username || '').localeCompare(b.username || ''); }
 				if (sortVal === 'usage-desc') { return (b.used_gb || 0) - (a.used_gb || 0); }
 				if (sortVal === 'usage-asc') { return (a.used_gb || 0) - (b.used_gb || 0); }
@@ -11215,11 +11683,22 @@ async function executeRocketCreate() {
 			const emptyState = document.getElementById('empty-state');
 			const tbody = document.getElementById('users-tbody');
 			const mobileSelectAllBox = document.getElementById('mobile-select-all-box');
+			const isInitialRender = !window._zeusUsersRenderedOnce;
+			const prevKnownUsers = window._zeusKnownUsers instanceof Set ? new Set(window._zeusKnownUsers) : null;
 			if (users.length === 0) {
+					const wasEmptyHidden = emptyState.classList.contains('hidden');
 					loadingState.classList.add('hidden');
 					emptyState.classList.remove('hidden');
+					if (wasEmptyHidden) {
+						emptyState.classList.remove('zeus-fade-slide');
+						void emptyState.offsetWidth;
+						emptyState.classList.add('zeus-fade-slide');
+					}
 					tableContainer.classList.add('hidden');
 					if (mobileSelectAllBox) mobileSelectAllBox.classList.add('hidden');
+					window._zeusUsersRenderedOnce = true;
+					window._zeusLastVisibleCount = 0;
+					window._zeusKnownUsers = new Set();
 					emptyState.querySelector('p').className = 'text-red-600 dark:text-red-400 font-bold text-lg flex items-center justify-center flex-wrap gap-2 leading-loose';
 					if (window.allUsers && window.allUsers.length > 0) {
 						emptyState.querySelector('p').innerHTML = 'کاربری با مشخصات جستجو شده یافت نشد.';
@@ -11709,31 +12188,52 @@ async function executeRocketCreate() {
 								'<td class="hidden md:table-cell bg-white/60 dark:bg-amoled-input/50 group-hover:bg-white/80 dark:group-hover:bg-amoled-border/50 p-1.5 rounded-l-xl border-y border-l border-gray-200 dark:border-amoled-border">' + onlineHtml + '</td>' +
 								'</tr>';
 				}).join('');
+				window._zeusUsersRenderedOnce = true;
+				window._zeusLastVisibleCount = users.length;
+				window._zeusKnownUsers = new Set(users.map(u => u && u.username).filter(Boolean));
+				if (!isInitialRender && prevKnownUsers) {
+					try {
+						const addedRows = [];
+						const newRows = tbody.querySelectorAll('tr[data-username]');
+						for (let i = 0; i < newRows.length && addedRows.length < 3; i++) {
+							const uname = newRows[i].getAttribute('data-username');
+							if (uname && !prevKnownUsers.has(uname)) {
+								newRows[i].classList.add('zeus-row-enter');
+								addedRows.push(newRows[i]);
+							}
+						}
+						if (addedRows.length > 0) {
+							setTimeout(() => {
+								addedRows.forEach(r => r.classList.remove('zeus-row-enter'));
+							}, 260);
+						}
+					} catch (_) {}
+				}
 				updateBulkActionsBar();
 				if (typeof loadProxyFlags === 'function') { setTimeout(loadProxyFlags, 50); }
-				if (window.usersSortable) { window.usersSortable.destroy(); }
-				window.usersSortable = new Sortable(document.getElementById('users-tbody'), {
-					handle: '.drag-handle',
-					animation: 250,
-					ghostClass: "opacity-30",
-					delay: 200,
-					delayOnTouchOnly: true,
-					touchStartThreshold: 5,
-					onChoose: function () {
-						window.isDraggingRow = true;
-					},
-					onUnchoose: function () {
-						window.isDraggingRow = false;
-					},
-					onStart: function () {
-						window.isDraggingRow = true;
-					},
-					onEnd: function (evt) {
-						window.isDraggingRow = false;
-						const newOrder = Array.from(evt.to.children).map(tr => tr.getAttribute('data-username')).filter(Boolean);
-						localStorage.setItem('zeus_users_custom_order', JSON.stringify(newOrder));
-					}
-				});
+				window.isDraggingRow = false;
+				try {
+					if (window.usersSortable) { window.usersSortable.destroy(); }
+					window.usersSortable = new Sortable(document.getElementById('users-tbody'), {
+						handle: '.drag-handle',
+						animation: 250,
+						ghostClass: "opacity-30",
+						delay: 200,
+						delayOnTouchOnly: true,
+						touchStartThreshold: 5,
+						onUnchoose: function () {
+							window.isDraggingRow = false;
+						},
+						onStart: function () {
+							window.isDraggingRow = true;
+						},
+						onEnd: function (evt) {
+							window.isDraggingRow = false;
+							const newOrder = Array.from(evt.to.children).map(tr => tr.getAttribute('data-username')).filter(Boolean);
+							localStorage.setItem('zeus_users_custom_order', JSON.stringify(newOrder));
+						}
+					});
+				} catch (_) {}
 			}
 		}
 		async function resetUserData(encodedUsername, actionType) {
@@ -11793,7 +12293,7 @@ async function executeRocketCreate() {
 		});
 		window.addEventListener('appinstalled', () => {
 			window.deferredPwaPrompt = null;
-			showToast('✅ اپلیکیشن زئوس با موفقیت روی دستگاه شما نصب شد!');
+			showToast('اپلیکیشن زئوس با موفقیت روی دستگاه شما نصب شد!');
 		});
 		function isIosDevice() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
 		function isPwaStandalone() { return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; }
@@ -11873,12 +12373,12 @@ async function executeRocketCreate() {
 			}
 		}
 		async function triggerPwaInstall() {
-			if (isPwaStandalone()) { showToast('✅ اپلیکیشن هم‌اکنون روی دستگاه شما نصب است و در حال اجرا می‌باشد.'); return; }
+			if (isPwaStandalone()) { showToast('اپلیکیشن هم‌اکنون روی دستگاه شما نصب است و در حال اجرا می‌باشد.'); return; }
 			if (window.deferredPwaPrompt) {
 				try {
 					window.deferredPwaPrompt.prompt();
 					const choice = await window.deferredPwaPrompt.userChoice;
-					if (choice.outcome === 'accepted') { showToast('✅ در حال نصب اپلیکیشن...'); }
+					if (choice.outcome === 'accepted') { showToast('در حال نصب اپلیکیشن...'); }
 					window.deferredPwaPrompt = null;
 					return;
 				} catch (err) {}
@@ -12099,9 +12599,19 @@ async function executeRocketCreate() {
 					})
 				});
 				if (response.ok) {
+					const createData = await response.json().catch(() => ({}));
 					toggleModal(false);
 					if (totalConfigs > 60) { setTimeout(() => openConfigCountWarning(), 300); }
-					setTimeout(() => loadUsers(true), 1500);
+					if (!isEditMode && createData && createData.user && typeof upsertLocalUserAndRender === 'function') {
+						upsertLocalUserAndRender(createData.user);
+					}
+					setTimeout(() => {
+						if (typeof syncUsersWithRetry === 'function') {
+							syncUsersWithRetry(!isEditMode ? username : null);
+						} else {
+							loadUsers(true, true);
+						}
+					}, 120);
 				} else { const errData = await response.json(); alert('خطا: ' + (errData.error || 'عملیات ناموفق بود')); }
 			} catch (err) {
 				alert('خطا در برقراری ارتباط با سرور');
@@ -12115,18 +12625,20 @@ window.clearProxyFieldUI = function(idx) {
 	window.proxyFieldsData[idx] = "";
 	if (typeof window.renderProxyFieldsUI === 'function') window.renderProxyFieldsUI();
 };
-window.renderProxyFieldsUI = function() {
+window.renderProxyFieldsUI = function(enterIdx = -1, flipFromTops = null) {
 	const wrapper = document.getElementById("proxies-fields-wrapper");
 	const addBtn = document.getElementById("add-proxy-field-btn");
 	if (!wrapper) return;
 	wrapper.innerHTML = "";
 	let proxyFlagCache = {};
 	try { proxyFlagCache = JSON.parse(localStorage.getItem('proxy_flag_cache_v2') || '{}'); } catch(e) {}
+	const renderedRows = [];
 	window.proxyFieldsData.forEach((val, idx) => {
 		const isFocused = idx === window.activeProxyIndex;
 		const borderClass = isFocused ? "ring-2 ring-blue-500 border-blue-500" : "border-gray-200 dark:border-amoled-border";
 		const row = document.createElement("div");
-		row.className = "flex flex-col gap-0.5 w-full";
+		row.className = "flex flex-col gap-0.5 w-full" + (idx === enterIdx ? " zeus-item-enter" : "");
+		row.setAttribute('data-proxy-row', '1');
 		const proxyStr = (val || "").trim();
 		const pingObj = proxyStr ? (window.proxyPingMap && window.proxyPingMap[proxyStr]) : null;
 		const pingClass = pingObj ? pingObj.className : "text-[10px] font-bold text-center block min-h-[18px] mt-0.5 transition-colors";
@@ -12160,7 +12672,35 @@ window.renderProxyFieldsUI = function() {
 		inputRow += '</div><span id="proxy-ping-label-' + idx + '" class="' + pingClass + '">' + pingText + '</span>';
 		row.innerHTML = inputRow;
 		wrapper.appendChild(row);
+		renderedRows.push(row);
 	});
+	if (Array.isArray(flipFromTops) && renderedRows.length > 0) {
+		const moved = [];
+		renderedRows.forEach((row, i) => {
+			if (flipFromTops[i] === undefined) return;
+			const dy = flipFromTops[i] - row.getBoundingClientRect().top;
+			if (Math.abs(dy) >= 2) {
+				row.style.transition = 'none';
+				row.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
+				moved.push(row);
+			}
+		});
+		if (moved.length > 0) {
+			requestAnimationFrame(() => {
+				moved.forEach(row => {
+					row.classList.add('zeus-row-flip');
+					row.style.transform = 'translate3d(0, 0, 0)';
+				});
+				setTimeout(() => {
+					moved.forEach(row => {
+						row.classList.remove('zeus-row-flip');
+						row.style.transition = '';
+						row.style.transform = '';
+					});
+				}, 400);
+			});
+		}
+	}
 	if (addBtn) { addBtn.style.display = window.proxyFieldsData.length >= 15 ? "none" : "flex"; }
 };
 document.addEventListener('keydown', function(event) {
@@ -12221,7 +12761,7 @@ window.addProxyFieldUI = function() {
 	if (window.proxyFieldsData.length < 15) {
 		window.proxyFieldsData.push("");
 		window.activeProxyIndex = window.proxyFieldsData.length - 1;
-		window.renderProxyFieldsUI();
+		window.renderProxyFieldsUI(window.activeProxyIndex);
 		setTimeout(() => {
 			const newField = document.getElementById("proxy-field-box-" + window.activeProxyIndex);
 			if (newField && newField.tagName.toLowerCase() === 'input') { newField.focus(); }
@@ -12232,9 +12772,15 @@ window.addProxyFieldUI = function() {
 };
 window.removeProxyFieldUI = function(idx) {
 	if (window.proxyFieldsData.length > 1) {
+		const wrapper = document.getElementById("proxies-fields-wrapper");
+		const flipFromTops = wrapper
+			? Array.from(wrapper.querySelectorAll('[data-proxy-row="1"]'))
+				.filter((_, i) => i !== idx)
+				.map(el => el.getBoundingClientRect().top)
+			: null;
 		window.proxyFieldsData.splice(idx, 1);
 		if (window.activeProxyIndex >= window.proxyFieldsData.length) { window.activeProxyIndex = window.proxyFieldsData.length - 1; }
-		window.renderProxyFieldsUI();
+		window.renderProxyFieldsUI(-1, flipFromTops);
 	}
 };
 		window.swapProxyFieldUI = async function(idx, triggerGlobalTest = true) {
@@ -12294,8 +12840,8 @@ window.removeProxyFieldUI = function(idx) {
 				window.proxyFieldsData[idx] = newProxy;
 				if (triggerGlobalTest) {
 					if (countryCode !== "UN" && !isRandomFallback) {
-						showToast('✅ پروکسی اختصاصی (VIP) از کشور ' + countryCode + ' جایگزین شد.');
-					} else { showToast('✅ یک پروکسی سالم (بدون تکرار کشور) جایگزین شد.'); }
+						showToast('پروکسی اختصاصی (VIP) از کشور ' + countryCode + ' جایگزین شد.');
+					} else { showToast('یک پروکسی سالم (بدون تکرار کشور) جایگزین شد.'); }
 				}
 			} else { window.proxyFieldsData[idx] = currentProxy; if (triggerGlobalTest) showToast('⚠️ هیچ پروکسی اختصاصی جایگزینی در مخزن VIP یافت نشد!'); }
 			if (typeof window.renderProxyFieldsUI === 'function') window.renderProxyFieldsUI();
@@ -12384,6 +12930,9 @@ function syncBodyModalScrollLock() {
 					card.classList.add('opacity-100', 'scale-100');
 				}
 			} else {
+				if (document.activeElement && modal.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {
+					document.activeElement.blur();
+				}
 				modal.classList.remove('opacity-100', 'pointer-events-auto');
 				modal.classList.add('opacity-0', 'pointer-events-none');
 				if (card) {
@@ -12611,7 +13160,7 @@ function downloadZeusSource() {
 					var ok = document.execCommand('copy');
 					document.body.removeChild(tempInput);
 					if (ok) {
-						alert(successMsg || '✅ با موفقیت کپی شد!');
+						alert(successMsg || 'با موفقیت کپی شد!');
 					} else {
 						alert(failMsg || 'خطا در کپی کردن لینک!');
 					}
@@ -12621,7 +13170,7 @@ function downloadZeusSource() {
 			}
 			if (navigator.clipboard && navigator.clipboard.writeText) {
 				navigator.clipboard.writeText(text).then(() => {
-					alert(successMsg || '✅ با موفقیت کپی شد!');
+					alert(successMsg || 'با موفقیت کپی شد!');
 				}).catch(() => {
 					fallback();
 				});
@@ -12631,11 +13180,11 @@ function downloadZeusSource() {
 		}
 		function copySubLink(encodedUsername) {
 			const username = decodeURIComponent(encodedUsername);
-			copyTextToClipboard(getSubLink(username), '✅ لینک ساب متنی با موفقیت کپی شد!', 'خطا در کپی کردن لینک ساب!');
+			copyTextToClipboard(getSubLink(username), 'لینک ساب متنی با موفقیت کپی شد!', 'خطا در کپی کردن لینک ساب!');
 		}
 		function copyYamlSubLink(encodedUsername) {
 			const username = decodeURIComponent(encodedUsername);
-			copyTextToClipboard(getYamlSubLink(username), '✅ لینک ساب YAML با موفقیت کپی شد!', 'خطا در کپی کردن لینک ساب!');
+			copyTextToClipboard(getYamlSubLink(username), 'لینک ساب YAML با موفقیت کپی شد!', 'خطا در کپی کردن لینک ساب!');
 		}
 		function toggleQrModal(show, text) {
 			const container = document.getElementById('qrcode-container');
@@ -12691,7 +13240,7 @@ function downloadZeusSource() {
 			tempInput.select();
 			try {
 				document.execCommand('copy');
-				alert('✅ لینک وضعیت با موفقیت کپی شد!');
+				alert('لینک وضعیت با موفقیت کپی شد!');
 			} catch (err) {
 				alert('خطا در کپی کردن لینک وضعیت!');
 			}
@@ -12702,7 +13251,7 @@ function downloadZeusSource() {
 			const username = decodeURIComponent(encodedUsername);
 			const link = getvIeesLink(username);
 			if (!link) return;
-			copyTextToClipboard(link, '✅ کـانفـیگ با موفقیت کپی شد!', 'خطا در کپی کردن کـانفـیگ!');
+			copyTextToClipboard(link, 'کـانفـیگ با موفقیت کپی شد!', 'خطا در کپی کردن کـانفـیگ!');
 		}
 function editUser(encodedUsername) {
 	const username = decodeURIComponent(encodedUsername);
@@ -12857,9 +13406,13 @@ function editUser(encodedUsername) {
 				try {
 					const response = await fetch('/api/users/' + encodeURIComponent(username), { method: 'DELETE' });
 					if (response.ok) {
-						alert('✅ کاربر با موفقیت حذف شد.');
+						alert('کاربر با موفقیت حذف شد.');
 						window.selectedUsernames.delete(username);
-						await loadUsers(true);
+						if (Array.isArray(window.allUsers)) {
+							window.allUsers = window.allUsers.filter(u => u && u.username !== username);
+							if (typeof filterAndRenderUsers === 'function') filterAndRenderUsers();
+						}
+						await loadUsers(true, true);
 					} else { const errData = await response.json(); alert('خطا: ' + (errData.error || 'عملیات ناموفق بود')); }
 				} catch (err) {
 					alert('خطا در برقراری ارتباط با سرور');
@@ -12887,11 +13440,11 @@ window.fillPatternihaValues = function() {
 	if (csInput) {
 		csInput.value = 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256:TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256';
 	}
-	showToast('✅ مقادیر پیش‌فرض Patterniha با موفقیت اعمال شد.');
+	showToast('مقادیر پیش‌فرض Patterniha با موفقیت اعمال شد.');
 };
 function saveSettings() {
 	toggleSettingsModal(false);
-	showToast('✅ تنظیمات با موفقیت ذخیره شد.');
+	showToast('تنظیمات با موفقیت ذخیره شد.');
 }
 window.toggleUserProxyMode = function(isSocksMode) {
 	const socksContainer = document.getElementById('user-socks5-container');
@@ -13292,7 +13845,7 @@ async function testUserSocksProxy() {
 							} catch(err) {}
 						}
 					}
-					alert('✅ عملیات بازیابی با موفقیت انجام شد. صفحه رفرش می‌شود...');
+					alert('عملیات بازیابی با موفقیت انجام شد. صفحه رفرش می‌شود...');
 					setTimeout(() => { window.location.reload(); }, 1500);
 				} catch(err) {
 					alert('❌ خطا در خواندن یا پردازش فایل پشتیبان!');
@@ -13321,7 +13874,7 @@ async function testUserSocksProxy() {
 				});
 				const data = await response.json();
 				if (response.ok && data.success) {
-					alert('✅ رمز عبور با موفقیت تغییر کرد.');
+					alert('رمز عبور با موفقیت تغییر کرد.');
 					document.getElementById('change-pwd-current').value = '';
 					document.getElementById('change-pwd-new').value = '';
 					toggleSettingsModal(false);
@@ -13376,7 +13929,7 @@ const UPDATE_FIX = "constsCURRENT_VERSION='d.d.d'";
 						});
 						const data = await res.json();
 						if (res.ok && data.success) {
-							showToast('✅ آپدیت خودکار فعال شد.');
+							showToast('آپدیت خودکار فعال شد.');
 							window.autoUpdateStatusCache = true;
 							el.checked = true;
 						} else { el.checked = false; alert('❌ ' + (data.error || 'خطا در فعال‌سازی')); }
@@ -13388,7 +13941,7 @@ const UPDATE_FIX = "constsCURRENT_VERSION='d.d.d'";
 						body: JSON.stringify({ action: 'disable' })
 					});
 					if (res.ok) {
-						showToast('✅ آپدیت خودکار غیرفعال شد.');
+						showToast('آپدیت خودکار غیرفعال شد.');
 						window.autoUpdateStatusCache = false;
 					} else { el.checked = true; }
 				}
@@ -13400,17 +13953,17 @@ const UPDATE_FIX = "constsCURRENT_VERSION='d.d.d'";
 			const collapseEl = document.getElementById('mobile-menu-collapse');
 			const iconEl = document.getElementById('mobile-menu-icon');
 			if (!collapseEl) return;
-			collapseEl.classList.toggle('max-h-0', !open);
-			collapseEl.classList.toggle('max-h-[500px]', open);
-			collapseEl.classList.toggle('opacity-0', !open);
-			collapseEl.classList.toggle('opacity-100', open);
-			collapseEl.classList.toggle('mt-3', open);
-			if (iconEl) iconEl.classList.toggle('rotate-180', open);
+			if (typeof window.setZeusAccordion === 'function') {
+				window.setZeusAccordion(collapseEl, iconEl, open);
+			} else {
+				collapseEl.classList.toggle('is-open', open);
+				if (iconEl) iconEl.classList.toggle('rotate-180', open);
+			}
 		}
 		function toggleMobileMenu() {
 			const collapseEl = document.getElementById('mobile-menu-collapse');
 			if (!collapseEl) return;
-			const shouldOpen = collapseEl.classList.contains('max-h-0');
+			const shouldOpen = !collapseEl.classList.contains('is-open');
 			setMobileMenuOpen(shouldOpen);
 			// Remember manual collapse so background update polling won't force-reopen against user choice.
 			if (!shouldOpen && window.hasPendingPanelUpdate) {
@@ -13525,15 +14078,10 @@ const UPDATE_FIX = "constsCURRENT_VERSION='d.d.d'";
 					body: JSON.stringify({ region: regionValue, iso: isoCode, cf_token: token })
 				}).then(r => r.json()).then(d => {
 					if(d.success) {
-						localStorage.setItem('zeus_cached_placement', regionValue);
-						window.currentPanelPlacementIso = isoCode;
-						const flagEl = document.getElementById('placement-flag-emoji');
-						if (flagEl) flagEl.innerHTML = getPlacementEmoji(regionValue);
-						if (typeof loadUsers === 'function') loadUsers(true);
-						showToast('✅ ریجن پنل تغییر کرد و دیپلوی شد.');
+						window.applyLocalPlacementUpdate(regionValue, isoCode);
+						showToast('ریجن پنل تغییر کرد و دیپلوی شد.');
 						toggleTokenModal(false);
 						togglePlacementModal(false);
-						setTimeout(() => window.location.reload(), 3000);
 					} else { alert('❌ خطا در تغییر ریجن: ' + (d.error || '')); }
 				}).catch(err => {
 					alert('❌ خطا در ارتباط با سرور کلودفلر');
@@ -13554,7 +14102,7 @@ const UPDATE_FIX = "constsCURRENT_VERSION='d.d.d'";
 					});
 					const data = await res.json();
 					if (res.ok && data.success) {
-						showToast('✅ آپدیت خودکار با موفقیت فعال شد.');
+						showToast('آپدیت خودکار با موفقیت فعال شد.');
 						window.autoUpdateStatusCache = true;
 						const toggle = document.getElementById('auto-update-toggle');
 						if (toggle) toggle.checked = true;
@@ -14017,10 +14565,13 @@ if (selectedItems.length === 0) { alert('موردی در مخزن انتخاب �
 					let diffX = touchStartX - touchEndX;
 					let diffY = Math.abs(touchStartY - touchEndY);
 					if (Math.abs(diffX) > diffY && Math.abs(diffX) > 50) {
-						let currentIndex = 0;
-						for (let i = 0; i < tabNames.length; i++) {
-							const el = document.getElementById(tabNames[i]);
-							if (el && !el.classList.contains('hidden')) { currentIndex = i; break; }
+						let currentIndex = tabNames.indexOf(window._activeUserTabId || '');
+						if (currentIndex < 0) {
+							currentIndex = 0;
+							for (let i = 0; i < tabNames.length; i++) {
+								const el = document.getElementById(tabNames[i]);
+								if (el && !el.classList.contains('hidden') && !el.classList.contains('zeus-tab-leaving')) { currentIndex = i; break; }
+							}
 						}
 						let nextIndex = currentIndex;
 						if (diffX > 50) {
@@ -14119,7 +14670,7 @@ function toggleProxySelectorModal(show) {
 				const userProxyResult = document.getElementById('test-user-proxy-result');
 				if (userProxyResult) { userProxyResult.innerText = ''; }
 				toggleProxySelectorModal(false);
-				showToast('✅ پـروکـسـی اختصاصی با موفقیت اعمال شد.');
+				showToast('پـروکـسـی اختصاصی با موفقیت اعمال شد.');
 				testUserSocksProxy();
 			} else { alert('فایل پـروکـسـی این کشور خالی است یا هنوز در کش بارگذاری نشده است.'); }
 			btn.disabled = false;
@@ -14370,7 +14921,7 @@ async function fetchAndLoadProxy() {
 			const userProxyResult = document.getElementById('test-user-proxy-result');
 			if (userProxyResult) { userProxyResult.innerText = ''; }
 			toggleProxySelectorModal(false);
-			showToast('✅ اولین پـروکـسـی سالم با پینگ ' + bestPing + 'ms اعمال شد.');
+			showToast('اولین پـروکـسـی سالم با پینگ ' + bestPing + 'ms اعمال شد.');
 			testUserSocksProxy();
 		} else {
 			alert('هیچ پـروکـسـی سالمی که بتواند با تمام تارگت‌ها ارتباط برقرار کند یافت نشد.');
@@ -14714,7 +15265,9 @@ const WORKER_DONATE_URL = "https://si-491177.taile4bcbb.ts.net/donate";
 				</div>
 				<svg id="software-downloads-icon" class="w-4 h-4 text-gray-500 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 			</button>
-			<div id="software-downloads-content" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-3">
+			<div id="software-downloads-wrap" class="zeus-acc">
+				<div class="zeus-acc-inner">
+				<div id="software-downloads-content" class="zeus-acc-body grid grid-cols-1 sm:grid-cols-3 gap-3">
 				<div class="bg-green-50/50 dark:bg-green-950/20 border border-green-200/50 dark:border-green-800/30 rounded-md p-2.5">
 					<div class="flex items-center gap-1.5 mb-2.5 text-green-700 dark:text-green-500 font-bold text-[11px]">
 						<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4482.9993.9993.0004.5511-.4482.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4482.9993.9993 0 .5511-.4482.9997-.9993.9997m11.4045-6.02L19.695 6.183c.1568-.2716.0637-.6182-.2079-.7754-.2716-.1564-.6183-.0633-.775.2082l-1.8584 3.2185c-1.3853-.6328-2.9697-.9881-4.6644-.9881-1.6946 0-3.279.3553-4.664.9881L5.6664 5.6158c-.1567-.2715-.5038-.3646-.775-.2082-.2716.1572-.3647.5038-.2079.7754l1.8136 3.1385C2.963 11.2384 1.1571 14.5422 1 18.4234h22c-.1572-3.8812-1.963-7.185-5.4955-9.102"/></svg>
@@ -14765,6 +15318,8 @@ const WORKER_DONATE_URL = "https://si-491177.taile4bcbb.ts.net/donate";
 						<div class="h-px w-full bg-gray-200 dark:bg-gray-700/50 my-1"></div>
 						<a data-app-id="ios-clashmi" href="https://apps.apple.com/us/app/clash-mi/id6744321968" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-pink-300 dark:border-pink-800 px-2 py-1.5 rounded text-[10px] font-bold text-pink-700 dark:text-pink-400 hover:border-pink-500 dark:hover:border-pink-500 transition shadow-sm"><span>Clash Mi (YAML)</span><span class="text-pink-500 text-[12px]">📥</span></a>
 					</div>
+				</div>
+				</div>
 				</div>
 			</div>
 		</div>
@@ -14851,7 +15406,7 @@ ${COMMON_TOAST_HTML}
 		function copyvIeesConfig() {
 			const link = getvIeesLink();
 			if (!link) return;
-			copyStatusText(link, '✅ کـانفـیگ با موفقیت کپی شد!', 'خطا در کپی کردن کـانفـیگ!');
+			copyStatusText(link, 'کـانفـیگ با موفقیت کپی شد!', 'خطا در کپی کردن کـانفـیگ!');
 		}
 		const STATUS_SUB_RELAY_ORIGIN = '/*{{SUB_RELAY_ORIGIN}}*/';
 		function getStatusSubBase() {
@@ -14863,11 +15418,11 @@ ${COMMON_TOAST_HTML}
 		}
 		function copyTextSub() {
 			const link = getStatusSubBase() + '/sub/' + encodeURIComponent(window.statusUser.username) + '#%E2%9A%A1%40ZEUS_PANEL_BOT';
-			copyStatusText(link, '✅ لینک ساب متنی کپی شد!', 'خطا در کپی کردن لینک ساب!');
+			copyStatusText(link, 'لینک ساب متنی کپی شد!', 'خطا در کپی کردن لینک ساب!');
 		}
 		function copyYamlSub() {
 			const link = getStatusSubBase() + '/yaml/' + encodeURIComponent(window.statusUser.username) + '#%E2%9A%A1%40ZEUS_PANEL_BOT';
-			copyStatusText(link, '✅ لینک ساب YAML کپی شد!', 'خطا در کپی کردن لینک ساب!');
+			copyStatusText(link, 'لینک ساب YAML کپی شد!', 'خطا در کپی کردن لینک ساب!');
 		}
 		function toggleQrModal(show, text) {
 			const modal = document.getElementById('qr-modal');
@@ -14979,11 +15534,30 @@ ${COMMON_TOAST_HTML}
 			} catch (e) { }
 		}
 		function toggleSoftwareDownloads() {
-			const content = document.getElementById('software-downloads-content');
+			const wrap = document.getElementById('software-downloads-wrap');
 			const icon = document.getElementById('software-downloads-icon');
-			if (content) content.classList.toggle('hidden');
-			if (icon) icon.classList.toggle('rotate-180');
-			if (content && !content.classList.contains('hidden')) loadAppReleases();
+			if (!wrap) return;
+			const isOpen = !wrap.classList.contains('is-open');
+			if (wrap._zeusAccTimer) {
+				clearTimeout(wrap._zeusAccTimer);
+				wrap._zeusAccTimer = null;
+			}
+			if (isOpen) {
+				wrap.classList.remove('is-settled');
+				wrap.classList.add('is-open');
+				wrap._zeusAccTimer = setTimeout(() => {
+					wrap._zeusAccTimer = null;
+					if (wrap.classList.contains('is-open')) wrap.classList.add('is-settled');
+				}, 320);
+				loadAppReleases();
+			} else {
+				if (wrap.classList.contains('is-settled')) {
+					wrap.classList.remove('is-settled');
+					void wrap.offsetHeight;
+				}
+				wrap.classList.remove('is-open');
+			}
+			if (icon) icon.classList.toggle('rotate-180', isOpen);
 		}
 		document.addEventListener('DOMContentLoaded', () => {
 			loadAppReleases();
