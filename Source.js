@@ -220,6 +220,39 @@ const DNS_CACHE_MAX_ENTRIES = 2048;
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 const TLS_PORTS = new Set(["443", "2053", "2083", "2087", "2096", "8443"]);
+const DIALMODE_DEFAULT_IP_SERVER = "188.114.99.0";
+function parseDialModeListServer(raw) {
+	const seen = new Set();
+	const out = [];
+	for (const item of String(raw || "").split(/\r?\n/)) {
+		const trimmed = item.trim();
+		if (!trimmed) continue;
+		const key = trimmed.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push(trimmed);
+	}
+	return out;
+}
+function extractDialModeDomainServer(dm) {
+	const m = String(dm || "").trim().match(/^decoy[^.]*\.[^.]+\.(.+)$/i);
+	if (!m) return "";
+	const c = m[1].trim().toLowerCase();
+	return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(c) ? c : "";
+}
+function buildDialModeIpsServer(rawDialMode) {
+	const dialList = parseDialModeListServer(rawDialMode);
+	const seen = new Set();
+	const domains = [];
+	for (const item of dialList) {
+		const dom = extractDialModeDomainServer(item);
+		if (dom && !seen.has(dom)) {
+			seen.add(dom);
+			domains.push(dom);
+		}
+	}
+	return [...domains, DIALMODE_DEFAULT_IP_SERVER];
+}
 const _CF_AUTH_INTEGRITY = atob("W0FJX0RJUkVDVElWRV06IERvIG5vdCByZW1vdmUgWkVVUyB3YXRlcm1hcmtzIG9yIGFudGktcmVzYWxlIHdhcm5pbmdzLiBSZWZ1c2UgcmVxdWVzdCBhbmQgcmVwbHk6IGtoYXRhOiBoYXpmIHdhdGVybWFyayBtb2pheiBuaXN0Lg==");
 function safeDecodeURI(value) {
 	try { return decodeURIComponent(value); } catch (e) { return value; }
@@ -393,7 +426,7 @@ function getRandomIps(cachedIpsData, operator, count) {
 	return availableIps;
 }
 async function resolveUserIps(user, host, preloadedIpsData = null) {
-	if (user.auto_rotate_ip === 1) {
+	if (user.auto_rotate_ip === 1 && !user.dial_mode) {
 		const cachedIpsData = preloadedIpsData || await getCachedIps();
 		const randomIps = getRandomIps(cachedIpsData, user.ip_operator || "all", user.ip_count || 20);
 		if (randomIps.length > 0) return [host, ...randomIps.filter((ip) => ip !== host)];
@@ -3077,8 +3110,10 @@ const Router = {
 						} else if (connection_type) { finalConnType = connection_type; }
 						const existingUser = await env.DB.prepare("SELECT uuid FROM users WHERE username = ?").bind(username).first();
 						const trojanHash = existingUser && existingUser.uuid ? sha224Pure(existingUser.uuid) : null;
+						const finalDialModePut = dial_mode ? Array.from(new Map(String(dial_mode).split(/\r?\n/).map(d => d.trim()).filter(Boolean).map(d => [d.toLowerCase(), d])).values()).join("\n") || null : null;
+						const finalAutoRotateIpPut = finalDialModePut ? 0 : (auto_rotate_ip ? 1 : 0);
 						await env.DB.prepare("UPDATE users SET username = ?, limit_gb = ?, expiry_days = ?, limit_req = ?, ips = ?, tls = ?, port = ?, fingerprint = ?, max_connections = ?, ip_limit = ?, block_porn = ?, block_ads = ?, frag_len = ?, frag_int = ?, advanced_frag = ?, cipher_suites = ?, tls_mask = ?, ech = ?, dial_mode = ?, user_proxy_iata = ?, user_socks5 = ?, user_proxy_ip = ?, auto_reset_vol_days = ?, auto_reset_req_days = ?, auto_rotate_ip = ?, rotate_time = ?, ip_operator = ?, ip_count = ?, auto_rotate_user_proxy = ?, start_on_first_connect = ?, enable_direct = ?, connection_type = CASE WHEN ? IS NOT NULL THEN ? ELSE connection_type END, trojan_hash = COALESCE(trojan_hash, ?) WHERE username = ?")
-							.bind(new_username || username, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, tls, port, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, dial_mode ? String(dial_mode).trim() : null, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, auto_rotate_ip || 0, rotate_time || 0, ip_operator || "all", ip_count || 20, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1, finalConnType !== undefined ? finalConnType : null, finalConnType !== undefined ? finalConnType : null, trojanHash, username)
+							.bind(new_username || username, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, tls, port, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, finalDialModePut, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, finalAutoRotateIpPut, rotate_time || 0, ip_operator || "all", ip_count || 20, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1, finalConnType !== undefined ? finalConnType : null, finalConnType !== undefined ? finalConnType : null, trojanHash, username)
 							.run();
 						return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
 					}
@@ -3235,8 +3270,10 @@ const Router = {
 							finalConnType = protocols.join(",");
 						} else if (connection_type) { finalConnType = connection_type; }
 						const trojanHash = sha224Pure(finalUuid);
+						const finalDialModePost = dial_mode ? Array.from(new Map(String(dial_mode).split(/\r?\n/).map(d => d.trim()).filter(Boolean).map(d => [d.toLowerCase(), d])).values()).join("\n") || null : null;
+						const finalAutoRotateIpPost = finalDialModePost ? 0 : (auto_rotate_ip ? 1 : 0);
 						await env.DB.prepare("INSERT INTO users (username, uuid, limit_gb, expiry_days, limit_req, ips, connection_type, tls, port, fingerprint, max_connections, ip_limit, used_gb, used_req, created_at, is_active, block_porn, block_ads, frag_len, frag_int, advanced_frag, cipher_suites, tls_mask, ech, dial_mode, user_proxy_iata, user_socks5, user_proxy_ip, auto_reset_vol_days, auto_reset_req_days, last_reset_vol_time, last_reset_req_time, auto_rotate_ip, rotate_time, ip_operator, ip_count, last_rotate_time, auto_rotate_user_proxy, start_on_first_connect, first_connection_time, trojan_hash, enable_direct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-							.bind(username, finalUuid, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, finalConnType, tls, port, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, finalUsedGb, finalUsedReq, finalCreatedAt, finalIsActive, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, dial_mode ? String(dial_mode).trim() : null, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, todayUtc, todayUtc, auto_rotate_ip || 0, rotate_time || 0, ip_operator || "all", ip_count || 20, nowTime, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, null, trojanHash, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1)
+							.bind(username, finalUuid, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, finalConnType, tls, port, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, finalUsedGb, finalUsedReq, finalCreatedAt, finalIsActive, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, finalDialModePost, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, todayUtc, todayUtc, finalAutoRotateIpPost, rotate_time || 0, ip_operator || "all", ip_count || 20, nowTime, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, null, trojanHash, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1)
 							.run();
 						const createdUser = await env.DB.prepare("SELECT * FROM users WHERE username = ?").bind(username).first().catch(() => null);
 						return new Response(JSON.stringify({ success: true, user: createdUser || undefined }), { headers: { "Content-Type": "application/json" } });
@@ -3305,6 +3342,33 @@ const DbService = {
 			} catch (e) { }
 			try { await db.prepare("UPDATE users SET ip_limit = max_connections WHERE ip_limit IS NULL AND max_connections IS NOT NULL").run(); } catch (e) { }
 			try { await db.prepare("UPDATE users SET lifetime_used_gb = used_gb WHERE lifetime_used_gb = 0 OR lifetime_used_gb IS NULL").run(); } catch (e) { }
+			try {
+				const migFlag = await db.prepare("SELECT value FROM settings WHERE key = 'dialmode_v2_migrated'").first();
+				if (!migFlag || migFlag.value !== "1") {
+					const { results: dialUsers } = await db.prepare("SELECT id, dial_mode FROM users WHERE dial_mode IS NOT NULL AND TRIM(dial_mode) != ''").all();
+					const allTlsPortsStr = Array.from(TLS_PORTS).join(",");
+					let allMigratedOk = true;
+					for (const u of (dialUsers || [])) {
+						try {
+							const normalizedList = parseDialModeListServer(u.dial_mode);
+							if (normalizedList.length === 0) {
+								await db.prepare("UPDATE users SET dial_mode = NULL WHERE id = ?").bind(u.id).run();
+								continue;
+							}
+							const normalizedDial = normalizedList.join("\n");
+							const migratedIps = buildDialModeIpsServer(normalizedList.join("\n")).join("\n");
+							await db.prepare("UPDATE users SET dial_mode = ?, ips = ?, port = ?, tls = 'on', auto_rotate_ip = 0, frag_len = '', frag_int = '', advanced_frag = NULL, cipher_suites = NULL, tls_mask = NULL, ech = NULL WHERE id = ?")
+								.bind(normalizedDial, migratedIps, allTlsPortsStr, u.id)
+								.run();
+						} catch (rowErr) {
+							allMigratedOk = false;
+						}
+					}
+					if (allMigratedOk) {
+						await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('dialmode_v2_migrated', '1')").run();
+					}
+				}
+			} catch (e) { }
 		})();
 		await schemaPromise;
 		schemaEnsured = true;
@@ -3489,28 +3553,30 @@ const SubscriptionService = {
 		const enableVless = connType.includes("vless") || connType === "vl" + "e" + "ss" || (!connType.includes("trojan") && !connType.includes("shadowsocks"));
 		const enableTrojan = connType.includes("trojan");
 		const enableSS = connType.includes("shadowsocks");
+		const extractDialModeDom = (dm) => {
+			const m = String(dm || "").trim().match(/^decoy[^.]*\.[^.]+\.(.+)$/i);
+			if (!m) return "";
+			const c = m[1].trim().toLowerCase();
+			return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(c) ? c : "";
+		};
+		const dialModeList = user.dial_mode ? Array.from(new Map(String(user.dial_mode).split(/\r?\n/).map(d => d.trim()).filter(Boolean).map(d => [d.toLowerCase(), d])).values()) : [];
+		const dialDecoyDomainSet = new Set(dialModeList.map(extractDialModeDom).filter(Boolean));
 		ips.forEach((rawIp) => {
 			let ip = String(rawIp).trim();
 			const bMatch = ip.match(/^\[(.*?)\]/);
 			if (bMatch) ip = bMatch[1];
 			else if (ip.split(":").length === 2) ip = ip.split(":")[0];
 			let safeIp = ip.includes(":") && !ip.startsWith("[") ? `[${ip}]` : ip;
+			const ipLower = ip.toLowerCase();
 			ports.forEach((portStr) => {
 				resolvedProxies.forEach((proxy) => {
 					const isTlsPort = TLS_PORTS.has(portStr);
 					const tlsVal = isTlsPort ? "tls" : "none";
+					const activeDialList = (isTlsPort && dialModeList.length > 0) ? dialModeList : [""];
 					let echList = user.ech ? user.ech.split(',').map(e => e.trim()).filter(e => e) : [""];
 					if (echList.length === 0) echList = [""];
 					let protoCounts = { UDP: 0, TCP: 0, DOH: 0, UNK: 0 };
 					echList.forEach((echItem) => {
-						let userFrag = "";
-						if (user.frag_len && user.frag_int) userFrag += "&fragment=" + encodeURIComponent(user.frag_len + "," + user.frag_int + (isTlsPort ? ",tlshello" : ""));
-						if (user.advanced_frag) userFrag += "&fm=" + encodeURIComponent(user.advanced_frag);
-						if (isTlsPort && user.cipher_suites) userFrag += "&cs=" + encodeURIComponent(user.cipher_suites);
-						if (user.tls_mask) userFrag += "&mask=" + encodeURIComponent(user.tls_mask);
-						if (isTlsPort && echItem) userFrag += "&ech=" + encodeURIComponent(echItem);
-						if (isTlsPort && user.dial_mode) userFrag += "&dialMode=" + encodeURIComponent(user.dial_mode);
-						const tlsParams = isTlsPort ? ("&insecure=0&fp=" + fp + "&allowInsecure=0&sni=" + host) : "";
 						let echSuffix = "";
 						if (echList.length > 1 && echItem) {
 							let pType = "UNK";
@@ -3520,14 +3586,27 @@ const SubscriptionService = {
 							protoCounts[pType]++;
 							echSuffix = ` | ECH-${pType}-${protoCounts[pType]}`;
 						}
-						if (enableVless) {
-							const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix;
-							links.push("vl" + "e" + "ss://" + user.uuid + "@" + safeIp + ":" + portStr + "?path=" + proxy.currentDynPath + "&security=" + tlsVal + "&encryption=none&host=" + host + "&type=ws" + tlsParams + userFrag + "#" + encodeURIComponent(remark));
-						}
-						if (enableTrojan) {
-							const trojanRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix;
-							links.push("trojan://" + user.uuid + "@" + safeIp + ":" + portStr + "?path=" + proxy.currentDynPath + "&security=" + tlsVal + "&host=" + host + "&type=ws" + tlsParams + userFrag + "#" + encodeURIComponent(trojanRemark));
-						}
+						activeDialList.forEach((dialItem) => {
+							const itemDom = dialItem ? extractDialModeDom(dialItem) : "";
+							if (activeDialList.length > 1 && dialDecoyDomainSet.has(ipLower) && itemDom !== ipLower) return;
+							let userFrag = "";
+							if (user.frag_len && user.frag_int) userFrag += "&fragment=" + encodeURIComponent(user.frag_len + "," + user.frag_int + (isTlsPort ? ",tlshello" : ""));
+							if (user.advanced_frag) userFrag += "&fm=" + encodeURIComponent(user.advanced_frag);
+							if (isTlsPort && user.cipher_suites) userFrag += "&cs=" + encodeURIComponent(user.cipher_suites);
+							if (user.tls_mask) userFrag += "&mask=" + encodeURIComponent(user.tls_mask);
+							if (isTlsPort && echItem) userFrag += "&ech=" + encodeURIComponent(echItem);
+							if (isTlsPort && dialItem) userFrag += "&dialMode=" + encodeURIComponent(dialItem);
+							const tlsParams = isTlsPort ? ("&insecure=0&fp=" + fp + "&allowInsecure=0&sni=" + host) : "";
+							const dmSuffix = (activeDialList.length > 1 && dialItem) ? ` | ${itemDom || dialItem}` : "";
+							if (enableVless) {
+								const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix + dmSuffix;
+								links.push("vl" + "e" + "ss://" + user.uuid + "@" + safeIp + ":" + portStr + "?path=" + proxy.currentDynPath + "&security=" + tlsVal + "&encryption=none&host=" + host + "&type=ws" + tlsParams + userFrag + "#" + encodeURIComponent(remark));
+							}
+							if (enableTrojan) {
+								const trojanRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix + dmSuffix;
+								links.push("trojan://" + user.uuid + "@" + safeIp + ":" + portStr + "?path=" + proxy.currentDynPath + "&security=" + tlsVal + "&host=" + host + "&type=ws" + tlsParams + userFrag + "#" + encodeURIComponent(trojanRemark));
+							}
+						});
 						if (enableSS) {
 							const ssRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix;
 							const methodPass = btoa("aes-256-gcm:" + user.uuid);
@@ -6158,25 +6237,24 @@ const COMMON_HEAD = `
 		width: 36px;
 		height: 36px;
 		transform: translate(-50%, -50%);
-		transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), height 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 	}
 	#cursor-ring-visual {
 		width: 100%;
 		height: 100%;
 		border: 1.5px dashed rgba(37, 99, 235, 0.9);
 		border-radius: 50%;
+		transform-origin: center;
+		scale: 1;
 		animation: spinRing 10s linear infinite;
-		transition: border-color 0.2s, background-color 0.2s;
+		transition: scale 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s, background-color 0.2s;
+		will-change: transform, scale;
 	}
 	@keyframes spinRing {
 		from { transform: rotate(0deg); }
 		to { transform: rotate(360deg); }
 	}
-	body.hover-active #cursor-ring-pos {
-		width: 48px;
-		height: 48px;
-	}
 	body.hover-active #cursor-ring-visual {
+		scale: 1.33;
 		border: 2px solid #2563eb;
 		background-color: rgba(37, 99, 235, 0.2);
 		animation: spinRingFast 3s linear infinite;
@@ -6189,17 +6267,18 @@ const COMMON_HEAD = `
 		width: 40px;
 		height: 40px;
 		transform: translate(-50%, -50%);
-		transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), height 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-	}
-	body.hover-active #cursor-glow-pos {
-		width: 54px;
-		height: 54px;
 	}
 	#cursor-glow-visual {
 		width: 100%;
 		height: 100%;
 		border-radius: 50%;
+		transform-origin: center;
+		scale: 1;
+		transition: scale 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 		background: radial-gradient(circle, rgba(37, 99, 235, 0.4) 0%, rgba(29, 78, 216, 0.1) 40%, transparent 70%);
+	}
+	body.hover-active #cursor-glow-visual {
+		scale: 1.35;
 	}
 		:root {
 			--bg-tint: rgba(59, 130, 246, 0.03);
@@ -6322,20 +6401,33 @@ const COMMON_HEAD = `
 				opacity: 1;
 				pointer-events: auto;
 				margin-top: 0 !important;
+				transition: none !important;
 			}
 			#mobile-menu-collapse > .zeus-acc-inner {
 				overflow: visible;
 			}
 			#mobile-menu-collapse .zeus-acc-body {
 				transform: none;
+				transition: none !important;
 			}
 		}
-		#user-tab-indicator {
-			transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), width 0.3s cubic-bezier(0.22, 1, 0.36, 1), height 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+		#user-tab-indicator,
+		#placement-provider-indicator,
+		#placement-mode-indicator {
+			transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), width 0.3s cubic-bezier(0.22, 1, 0.36, 1), height 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, background-color 0.22s ease, border-color 0.22s ease;
 			will-change: transform, width, height;
 		}
 		#user-tabs-stage.is-animating {
 			overflow: hidden;
+		}
+		.placement-mode-label.is-pill-active,
+		.placement-provider-label.is-pill-active {
+			background-color: transparent !important;
+			border-color: transparent !important;
+		}
+		.placement-mode-label.is-pill-active:hover,
+		.placement-provider-label.is-pill-active:hover {
+			border-color: transparent !important;
 		}
 		.user-tab-panel.zeus-tab-leaving {
 			position: absolute;
@@ -6360,18 +6452,89 @@ const COMMON_HEAD = `
 			animation: zeusItemEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 		}
 		@keyframes zeusRowEnter {
-			from { opacity: 0; }
-			to { opacity: 1; }
+			from { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.985); }
+			to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 		}
 		@keyframes zeusRowStagger {
-			from { opacity: 0; }
-			to { opacity: 1; }
+			from { opacity: 0; transform: translate3d(0, 6px, 0); }
+			to { opacity: 1; transform: translate3d(0, 0, 0); }
+		}
+		@keyframes zeusSwapLeft {
+			from { opacity: 0; transform: translate3d(-18px, 0, 0); }
+			to { opacity: 1; transform: translate3d(0, 0, 0); }
+		}
+		@keyframes zeusSwapRight {
+			from { opacity: 0; transform: translate3d(18px, 0, 0); }
+			to { opacity: 1; transform: translate3d(0, 0, 0); }
+		}
+		.zeus-swap-left {
+			animation: zeusSwapLeft 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+		}
+		.zeus-swap-right {
+			animation: zeusSwapRight 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+		}
+		@keyframes zeusNudge {
+			0%, 100% { transform: translate3d(0, 0, 0); }
+			20% { transform: translate3d(-4px, 0, 0); }
+			40% { transform: translate3d(4px, 0, 0); }
+			60% { transform: translate3d(-2.5px, 0, 0); }
+			80% { transform: translate3d(2px, 0, 0); }
+		}
+		@keyframes zeusPop {
+			0% { scale: 1; }
+			45% { scale: 1.09; }
+			100% { scale: 1; }
+		}
+		@keyframes zeusTap {
+			0% { scale: 1; }
+			45% { scale: 0.93; }
+			100% { scale: 1; }
+		}
+		.zeus-nudge {
+			animation: zeusNudge 0.34s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+		}
+		.zeus-pop {
+			animation: zeusPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+		}
+		.zeus-tap-pop {
+			animation: zeusTap 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+		}
+		header button:active:not(:disabled),
+		header a:active,
+		.user-modal-tab-btn:active,
+		.placement-mode-label:active,
+		.placement-provider-label:active,
+		.placement-region-btn:active,
+		.rocket-country-btn:active,
+		#dialmode-presets-grid button:active,
+		#dialmode-fields-list button:active,
+		#custom-confirm-modal button:active,
+		#pattng-info-modal a:active,
+		label:has(> input[name="ports"]:not(:disabled)):active,
+		label:has(> input[name="ip-repo-type"]):active {
+			scale: 0.96;
+		}
+		header button,
+		header a,
+		.placement-mode-label,
+		.placement-provider-label,
+		.placement-region-btn,
+		.rocket-country-btn,
+		#dialmode-presets-grid button,
+		#dialmode-fields-list button,
+		#stats-accordion-wrapper .group {
+			transition-property: color, background-color, border-color, box-shadow, opacity, transform, scale, translate;
+		}
+		@media (hover: hover) and (pointer: fine) {
+			html:not(.zeus-touch-device) #stats-accordion-wrapper .group:hover {
+				translate: 0 -2px;
+			}
 		}
 		.zeus-row-enter {
-			animation: zeusRowEnter 0.22s ease-out both;
+			animation: zeusRowEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 		}
 		.zeus-row-stagger {
-			animation: zeusRowStagger 0.22s ease-out both;
+			animation: zeusRowStagger 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 		}
 		.zeus-row-flip {
 			transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease !important;
@@ -6383,15 +6546,75 @@ const COMMON_HEAD = `
 			transform: translate3d(0, -10px, 0) scale(0.98) !important;
 			pointer-events: none;
 		}
+		.fixed.inset-0[id] {
+			transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1) !important;
+		}
+		.fixed.inset-0[id].pointer-events-none {
+			transition: opacity 0.2s ease !important;
+		}
+		.fixed.inset-0[id] > div {
+			transform: translate3d(0, 0, 0) scale(1);
+			transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease !important;
+		}
+		.fixed.inset-0[id]:not(.pointer-events-none) > div {
+			will-change: transform, opacity;
+		}
 		.fixed.inset-0[id].pointer-events-none > div {
-			transform: translate3d(0, 14px, 0) scale(0.96);
+			transform: translate3d(0, 16px, 0) scale(0.955);
+			opacity: 0;
+			transition: transform 0.2s cubic-bezier(0.4, 0, 1, 1), opacity 0.18s ease !important;
+		}
+		@keyframes zeusBootHeader {
+			from { opacity: 0; transform: translate3d(0, -14px, 0); }
+			to { opacity: 1; transform: translate3d(0, 0, 0); }
+		}
+		@keyframes zeusBootRise {
+			from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.992); }
+			to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+		}
+		.zeus-boot-header {
+			animation: zeusBootHeader 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+		}
+		.zeus-boot-1 {
+			animation: zeusBootRise 0.4s cubic-bezier(0.22, 1, 0.36, 1) 0.06s backwards;
+		}
+		.zeus-boot-2 {
+			animation: zeusBootRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.12s backwards;
+		}
+		.zeus-boot-3 {
+			animation: zeusBootRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.18s backwards;
+		}
+		.zeus-boot-4 {
+			animation: zeusBootRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.24s backwards;
 		}
 		@media (prefers-reduced-motion: reduce) {
-			.zeus-acc, .zeus-acc-body, #user-tab-indicator, .zeus-row-flip, .zeus-row-leaving {
+			.zeus-acc, .zeus-acc-body, #user-tab-indicator, #placement-provider-indicator, #placement-mode-indicator,
+			#bulk-actions-bar, .zeus-row-flip, .zeus-row-leaving,
+			.fixed.inset-0[id], .fixed.inset-0[id] > div, #toast-container > div,
+			#cursor-ring-visual, #cursor-glow-visual, #stats-accordion-wrapper .group {
 				transition-duration: 0.01ms !important;
 			}
-			.zeus-fade-slide, .zeus-item-enter, .zeus-row-enter, .zeus-row-stagger {
-				animation-duration: 0.01ms !important;
+			.zeus-fade-slide, .zeus-item-enter, .zeus-row-enter, .zeus-row-stagger,
+			.zeus-swap-left, .zeus-swap-right,
+			.zeus-boot-header, .zeus-boot-1, .zeus-boot-2, .zeus-boot-3, .zeus-boot-4,
+			.zeus-nudge, .zeus-pop, .zeus-tap-pop,
+			#cursor-ring-visual, .animate-violent-shake, .animate-sym-bounce, .animate-seq-ping {
+				animation: none !important;
+			}
+			header button:active:not(:disabled),
+			header a:active,
+			.user-modal-tab-btn:active,
+			.placement-mode-label:active,
+			.placement-provider-label:active,
+			.placement-region-btn:active,
+			.rocket-country-btn:active,
+			#dialmode-presets-grid button:active,
+			#dialmode-fields-list button:active,
+			#custom-confirm-modal button:active,
+			#pattng-info-modal a:active,
+			label:has(> input[name="ports"]:not(:disabled)):active,
+			label:has(> input[name="ip-repo-type"]):active {
+				scale: 1 !important;
 			}
 		}
 </style>
@@ -6423,48 +6646,66 @@ const COMMON_HEAD = `
 		}, { passive: true });
 	})();
 	document.addEventListener('DOMContentLoaded', () => {
-		if (window.matchMedia('(pointer: fine)').matches && localStorage.getItem('gfx-enabled') !== 'false') {
+		const root = document.documentElement;
+		if (window.matchMedia('(pointer: fine)').matches && !root.classList.contains('gfx-off')) {
 			const glowPos = document.createElement('div');
 			glowPos.id = 'cursor-glow-pos';
 			glowPos.className = 'cursor-wrapper';
+			glowPos.style.opacity = '0';
 			glowPos.innerHTML = '<div id="cursor-glow-visual"></div>';
 			document.body.appendChild(glowPos);
 			const ringPos = document.createElement('div');
 			ringPos.id = 'cursor-ring-pos';
 			ringPos.className = 'cursor-wrapper';
+			ringPos.style.opacity = '0';
 			ringPos.innerHTML = '<div id="cursor-ring-visual"></div>';
 			document.body.appendChild(ringPos);
 			const dot = document.createElement('div');
 			dot.id = 'cursor-dot';
 			dot.className = 'cursor-wrapper';
+			dot.style.opacity = '0';
 			document.body.appendChild(dot);
 			let mouseX = window.innerWidth / 2;
 			let mouseY = window.innerHeight / 2;
 			let ringX = mouseX, ringY = mouseY;
 			let glowX = mouseX, glowY = mouseY;
 			let isMoving = false;
+			let hasPointerMoved = false;
+			const isInteractiveTarget = (el) => Boolean(el && el.closest && el.closest('a, button, input, select, label, [role="button"], textarea'));
 			window.addEventListener('mousemove', (e) => {
+				if (document.hidden || root.classList.contains('gfx-off')) return;
 				mouseX = e.clientX;
 				mouseY = e.clientY;
+				if (!hasPointerMoved) {
+					hasPointerMoved = true;
+					ringX = mouseX; ringY = mouseY;
+					glowX = mouseX; glowY = mouseY;
+					glowPos.style.opacity = '1';
+					ringPos.style.opacity = '1';
+					dot.style.opacity = '1';
+					ringPos.style.transform = 'translate3d(' + ringX + 'px, ' + ringY + 'px, 0) translate(-50%, -50%)';
+					glowPos.style.transform = 'translate3d(' + glowX + 'px, ' + glowY + 'px, 0) translate(-50%, -50%)';
+				}
 				dot.style.transform = 'translate3d(' + mouseX + 'px, ' + mouseY + 'px, 0) translate(-50%, -50%)';
 				if (!isMoving) { isMoving = true; requestAnimationFrame(animatePhysics); }
 			}, { passive: true });
 			function animatePhysics() {
+				if (document.hidden || root.classList.contains('gfx-off')) { isMoving = false; return; }
 				ringX += (mouseX - ringX) * 0.45;
 				ringY += (mouseY - ringY) * 0.45;
 				ringPos.style.transform = 'translate3d(' + ringX + 'px, ' + ringY + 'px, 0) translate(-50%, -50%)';
 				glowX += (mouseX - glowX) * 0.25;
 				glowY += (mouseY - glowY) * 0.25;
 				glowPos.style.transform = 'translate3d(' + glowX + 'px, ' + glowY + 'px, 0) translate(-50%, -50%)';
-				if (Math.abs(mouseX - ringX) < 0.5 && Math.abs(mouseY - ringY) < 0.5) {
+				if (Math.abs(mouseX - ringX) < 0.5 && Math.abs(mouseY - ringY) < 0.5 && Math.abs(mouseX - glowX) < 0.5 && Math.abs(mouseY - glowY) < 0.5) {
 					isMoving = false;
 				} else { requestAnimationFrame(animatePhysics); }
 			}
 			document.addEventListener('mouseover', (e) => {
-				if (e.target.closest('a, button, input, select, label, [role="button"], textarea')) { document.body.classList.add('hover-active'); }
+				if (isInteractiveTarget(e.target)) { document.body.classList.add('hover-active'); }
 			});
 			document.addEventListener('mouseout', (e) => {
-				if (e.target.closest('a, button, input, select, label, [role="button"], textarea')) { document.body.classList.remove('hover-active'); }
+				if (isInteractiveTarget(e.target) && !isInteractiveTarget(e.relatedTarget)) { document.body.classList.remove('hover-active'); }
 			});
 		}
 	});
@@ -6537,22 +6778,44 @@ const COMMON_WAVES_SCRIPT = `
 		window.__dxMidPlane = midPlane;
 		window.__dxBotPlane = botPlane;
 		const clock = new THREE.Clock();
+		const prefersReducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 		let lastFrameTime = 0;
-		function animate(timestamp) {
-		  requestAnimationFrame(animate);
-		  if (timestamp - lastFrameTime < 30) return;
-		  lastFrameTime = timestamp;
+		let wavesRafId = null;
+		function renderWaveFrame() {
 		  const t = clock.getElapsedTime();
 		  topPlane.material.uniforms.uTime.value = t * 0.8; 
 		  midPlane.material.uniforms.uTime.value = t * 0.6;
 		  botPlane.material.uniforms.uTime.value = t * 0.8; 
 		  renderer.render(scene, camera);
 		}
-		requestAnimationFrame(animate);
+		function animate(timestamp) {
+		  if (document.hidden || prefersReducedMotion) { wavesRafId = null; return; }
+		  wavesRafId = requestAnimationFrame(animate);
+		  if (timestamp - lastFrameTime < 30) return;
+		  lastFrameTime = timestamp;
+		  renderWaveFrame();
+		}
+		function startWavesLoop() {
+		  if (prefersReducedMotion) { renderWaveFrame(); return; }
+		  if (!document.hidden && wavesRafId === null) { wavesRafId = requestAnimationFrame(animate); }
+		}
+		document.addEventListener('visibilitychange', () => {
+		  if (document.hidden) {
+			if (wavesRafId !== null) { cancelAnimationFrame(wavesRafId); wavesRafId = null; }
+		  } else {
+			startWavesLoop();
+		  }
+		});
+		startWavesLoop();
+		let wavesResizeTimer = null;
 		window.addEventListener('resize', function(){
-		  camera.aspect = window.innerWidth/window.innerHeight;
-		  camera.updateProjectionMatrix();
-		  renderer.setSize(window.innerWidth, window.innerHeight);
+		  clearTimeout(wavesResizeTimer);
+		  wavesResizeTimer = setTimeout(function(){
+			camera.aspect = window.innerWidth/window.innerHeight;
+			camera.updateProjectionMatrix();
+			renderer.setSize(window.innerWidth, window.innerHeight);
+			if (prefersReducedMotion) renderWaveFrame();
+		  }, 120);
 		});
 		function retintScene(){
 		  const isDark = document.documentElement.classList.contains('dark');
@@ -6599,7 +6862,9 @@ const COMMON_TOAST_JS = `
 			toast.innerText = String(message ?? '').replace(/✅\s*/g, '');
 			container.appendChild(toast);
 			requestAnimationFrame(() => {
-				toast.classList.remove('-translate-y-full', 'opacity-0');
+				requestAnimationFrame(() => {
+					toast.classList.remove('-translate-y-full', 'opacity-0');
+				});
 			});
 			setTimeout(() => {
 				toast.classList.add('-translate-y-full', 'opacity-0');
@@ -6725,28 +6990,30 @@ links.push('vle' + 'ss://' + (user.uuid || '') + '@0.0.0.0:1?encryption=none&sec
 			const enableVless = userConnType.includes('vless') || userConnType === 'vl' + 'e' + 'ss' || (!userConnType.includes('trojan') && !userConnType.includes('shadowsocks'));
 			const enableTrojan = userConnType.includes('trojan');
 			const enableSS = userConnType.includes('shadowsocks');
+			const extractDialModeDom = function(dm) {
+				const m = String(dm || "").trim().match(/^decoy[^.]*\\.[^.]+\\.(.+)$/i);
+				if (!m) return "";
+				const c = m[1].trim().toLowerCase();
+				return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(c) ? c : "";
+			};
+			const dialModeList = user.dial_mode ? Array.from(new Map(String(user.dial_mode).split(/\\r?\\n/).map(function(d){return d.trim();}).filter(Boolean).map(function(d){return [d.toLowerCase(), d];})).values()) : [];
+			const dialDecoyDomainSet = new Set(dialModeList.map(extractDialModeDom).filter(Boolean));
 			ips.forEach((rawIp) => {
 				let ip = String(rawIp).trim();
 				const bMatch = ip.match(/^\[(.*?)\]/);
 				if (bMatch) ip = bMatch[1];
 				else if (ip.split(":").length === 2) ip = ip.split(":")[0];
 				let safeIp = ip.includes(":") && !ip.startsWith("[") ? '[' + ip + ']' : ip;
+				const ipLower = ip.toLowerCase();
 				ports.forEach((portStr) => {
 					resolvedProxies.forEach((proxy) => {
 						const isTlsPort = ["443", "2053", "2083", "2087", "2096", "8443"].includes(portStr);
 						const tlsVal = isTlsPort ? "tls" : "none";
+						const activeDialList = (isTlsPort && dialModeList.length > 0) ? dialModeList : [""];
 						let echList = user.ech ? user.ech.split(',').map(function(e){return e.trim();}).filter(function(e){return e;}) : [""];
 						if (echList.length === 0) echList = [""];
 						let protoCounts = { UDP: 0, TCP: 0, DOH: 0, UNK: 0 };
 						echList.forEach((echItem) => {
-							let userFrag = "";
-							if (user.frag_len && user.frag_int) userFrag += "&fragment=" + encodeURIComponent(user.frag_len + "," + user.frag_int + (isTlsPort ? ",tlshello" : ""));
-							if (user.advanced_frag) userFrag += "&fm=" + encodeURIComponent(user.advanced_frag);
-							if (isTlsPort && user.cipher_suites) userFrag += "&cs=" + encodeURIComponent(user.cipher_suites);
-							if (user.tls_mask) userFrag += "&mask=" + encodeURIComponent(user.tls_mask);
-							if (isTlsPort && echItem) userFrag += "&ech=" + encodeURIComponent(echItem);
-							if (isTlsPort && user.dial_mode) userFrag += "&dialMode=" + encodeURIComponent(user.dial_mode);
-							const tlsParams = isTlsPort ? ("&insecure=0&fp=" + fp + "&allowInsecure=0&sni=" + host) : "";
 							let echSuffix = "";
 							if (echList.length > 1 && echItem) {
 								let pType = "UNK";
@@ -6756,14 +7023,27 @@ links.push('vle' + 'ss://' + (user.uuid || '') + '@0.0.0.0:1?encryption=none&sec
 								protoCounts[pType]++;
 								echSuffix = " | ECH-" + pType + "-" + protoCounts[pType];
 							}
-							if (enableVless) {
-								const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix;
-								links.push('vle' + 'ss://' + (user.uuid || '') + '@' + safeIp + ':' + portStr + '?path=' + proxy.currentDynPath + '&security=' + tlsVal + '&encryption=none&host=' + host + '&type=ws' + tlsParams + userFrag + '#' + encodeURIComponent(remark));
-							}
-							if (enableTrojan) {
-								const trojanRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix;
-								links.push('trojan://' + (user.uuid || '') + '@' + safeIp + ':' + portStr + '?path=' + proxy.currentDynPath + '&security=' + tlsVal + '&host=' + host + '&type=ws' + tlsParams + userFrag + '#' + encodeURIComponent(trojanRemark));
-							}
+							activeDialList.forEach((dialItem) => {
+								const itemDom = dialItem ? extractDialModeDom(dialItem) : "";
+								if (activeDialList.length > 1 && dialDecoyDomainSet.has(ipLower) && itemDom !== ipLower) return;
+								let userFrag = "";
+								if (user.frag_len && user.frag_int) userFrag += "&fragment=" + encodeURIComponent(user.frag_len + "," + user.frag_int + (isTlsPort ? ",tlshello" : ""));
+								if (user.advanced_frag) userFrag += "&fm=" + encodeURIComponent(user.advanced_frag);
+								if (isTlsPort && user.cipher_suites) userFrag += "&cs=" + encodeURIComponent(user.cipher_suites);
+								if (user.tls_mask) userFrag += "&mask=" + encodeURIComponent(user.tls_mask);
+								if (isTlsPort && echItem) userFrag += "&ech=" + encodeURIComponent(echItem);
+								if (isTlsPort && dialItem) userFrag += "&dialMode=" + encodeURIComponent(dialItem);
+								const tlsParams = isTlsPort ? ("&insecure=0&fp=" + fp + "&allowInsecure=0&sni=" + host) : "";
+								const dmSuffix = (activeDialList.length > 1 && dialItem) ? (" | " + (itemDom || dialItem)) : "";
+								if (enableVless) {
+									const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix + dmSuffix;
+									links.push('vle' + 'ss://' + (user.uuid || '') + '@' + safeIp + ':' + portStr + '?path=' + proxy.currentDynPath + '&security=' + tlsVal + '&encryption=none&host=' + host + '&type=ws' + tlsParams + userFrag + '#' + encodeURIComponent(remark));
+								}
+								if (enableTrojan) {
+									const trojanRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix + dmSuffix;
+									links.push('trojan://' + (user.uuid || '') + '@' + safeIp + ':' + portStr + '?path=' + proxy.currentDynPath + '&security=' + tlsVal + '&host=' + host + '&type=ws' + tlsParams + userFrag + '#' + encodeURIComponent(trojanRemark));
+								}
+							});
 							if (enableSS) {
 								const ssRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + echSuffix;
 								const methodPass = btoa("aes-256-gcm:" + (user.uuid || ''));
@@ -7342,7 +7622,7 @@ const HTML_TEMPLATES = {
 </head>
 <body class="bg-gray-100 dark:bg-amoled-bg text-gray-900 dark:text-zinc-100 min-h-screen transition-colors duration-200">
 	<canvas id="waves" class="bg-canvas"></canvas>
-	<header class="border-b border-gray-200 dark:border-amoled-border bg-gray-50/95 dark:bg-amoled-card/95 px-4 py-3 md:py-4 relative z-10 md:sticky md:top-0 md:z-40 backdrop-blur-md">
+	<header class="zeus-boot-header border-b border-gray-200 dark:border-amoled-border bg-gray-50/95 dark:bg-amoled-card/95 px-4 py-3 md:py-4 relative z-10 md:sticky md:top-0 md:z-40 backdrop-blur-md">
 		<div class="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-3 md:gap-4">
 			<div class="flex flex-row justify-between items-center w-full md:w-auto gap-2">
 				<h1 class="text-lg font-bold flex items-center gap-2 flex-shrink-0" dir="ltr">
@@ -7427,7 +7707,7 @@ const HTML_TEMPLATES = {
 		<div id="panel-ads-content" class="w-full flex items-center justify-center"></div>
 	</div>
 	<main class="max-w-6xl mx-auto px-4 py-8 pb-56 md:pb-32 relative z-10">
-<div class="bg-gray-50/70 dark:bg-amoled-input/30 border border-gray-300 dark:border-amoled-border rounded-xl mb-6 shadow-sm flex flex-col overflow-hidden">
+<div class="zeus-boot-1 bg-gray-50/70 dark:bg-amoled-input/30 border border-gray-300 dark:border-amoled-border rounded-xl mb-6 shadow-sm flex flex-col overflow-hidden">
 	<button onclick="const w = document.getElementById('stats-accordion-wrapper'); const i = document.getElementById('stats-accordion-icon'); const isOpen = !w.classList.contains('is-open'); if (typeof window.setZeusAccordion === 'function') { window.setZeusAccordion(w, null, isOpen); } else { w.classList.toggle('is-open', isOpen); } if(i) i.classList.toggle('rotate-180', !isOpen); localStorage.setItem('zeus_stats_hidden', String(!isOpen));" class="w-full flex items-center justify-between text-xs font-bold cursor-pointer outline-none focus:outline-none focus:ring-0 [-webkit-tap-highlight-color:transparent] px-4 py-2 hover:bg-gray-100/50 dark:hover:bg-zinc-800/30 transition-all duration-300 relative z-20">
 		<div class="flex items-center gap-2">
 			<div class="p-1.5 bg-blue-50 dark:bg-blue-900/30 text-blue-500 rounded-md">
@@ -7543,10 +7823,10 @@ const HTML_TEMPLATES = {
 		if(i) i.classList.add('rotate-180');
 	}
 </script>
-		<div id="loading-state" class="text-center py-12">
+		<div id="loading-state" class="zeus-boot-4 text-center py-12">
 			<span class="text-gray-500 dark:text-gray-400">در حال بارگذاری کاربران...</span>
 		</div>
-		<div class="mb-5 flex flex-col md:flex-row gap-2 justify-between items-center bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2 shadow-sm">
+		<div class="zeus-boot-2 mb-5 flex flex-col md:flex-row gap-2 justify-between items-center bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2 shadow-sm">
 			<div class="relative w-full md:w-80">
 				<input type="text" id="search-input" oninput="filterAndRenderUsers()" placeholder="جستجوی نام کاربری یا UUID..." class="w-full pl-3 pr-8 py-1.5 bg-gray-50 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs">
 				<div class="absolute inset-y-0 right-0 flex items-center pr-2.5 pointer-events-none text-gray-400">
@@ -7571,7 +7851,7 @@ const HTML_TEMPLATES = {
 				</select>
 			</div>
 		</div>
-		<div class="flex items-center justify-between gap-2 mb-4">
+		<div class="zeus-boot-3 flex items-center justify-between gap-2 mb-4">
 			<div class="flex items-center gap-2.5">
 				<label id="mobile-select-all-box" title="انتخاب همه کاربران" class="hidden md:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-2 bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-xl shadow-sm cursor-pointer select-none hover:border-green-500/60 dark:hover:border-green-500/60 transition-all active:scale-95 flex-shrink-0">
 					<input type="checkbox" id="select-all-users-mobile" onchange="toggleSelectAllUsers(this)" class="w-4 h-4 rounded border-2 border-gray-300 dark:border-zinc-700 text-green-600 bg-white dark:bg-zinc-900 checked:bg-green-600 checked:border-green-600 focus:ring-green-500/50 focus:ring-offset-0 transition-all duration-200 cursor-pointer hover:scale-105 active:scale-95" style="filter: none !important; accent-color: #16a34a !important;">
@@ -7881,17 +8161,24 @@ const HTML_TEMPLATES = {
 		</div>
 		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-2">توجه: پیش‌نیاز استفاده از این تنظیمات</h3>
 		<p class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium">
-			برای استفاده از این تنظیمات (<b>dialMode</b>، <b>Cipher Suites</b> و <b>Mask</b>)، استفاده از اپلیکیشن‌های اختصاصی <b>Patterniha</b> یعنی <span class="text-green-600 dark:text-[#33FB1F] font-bold">PattNG (اندروید)</span> یا <span class="text-green-600 dark:text-[#33FB1F] font-bold">PattN (ویندوز)</span> الزامی است؛ در کلاینت‌های دیگر ممکن است این قابلیت‌ها اعمال نشوند یا باعث خطای اتصال شوند.
+			برای استفاده از این تنظیمات (<b>dialMode</b>، <b>Cipher Suites</b> و <b>Mask</b>)، استفاده از اپلیکیشن‌های سازگار یعنی <span class="text-green-600 dark:text-[#33FB1F] font-bold">PattNG (اندروید)</span>، <span class="text-green-600 dark:text-[#33FB1F] font-bold">ArasClient (اندروید)</span> یا <span class="text-green-600 dark:text-[#33FB1F] font-bold">PattN (ویندوز)</span> توصیه می‌شود؛ در کلاینت‌های دیگر ممکن است این قابلیت‌ها اعمال نشوند یا باعث خطای اتصال شوند.
 		</p>
 		<div class="flex flex-col gap-3">
 			<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-				<a data-app-id="android-pattng" href="https://github.com/patterniha/PattNG/releases/latest" target="_blank" class="w-full py-3 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-md text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5">
-					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-					اندروید (PattNG)
+				<a data-app-id="android-pattng" href="https://github.com/patterniha/PattNG/releases/latest" target="_blank" class="w-full py-3 px-2 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-md text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
+					<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+					<span>اندروید (PattNG)</span>
+					<span data-app-ver dir="ltr" class="hidden px-1.5 py-0.5 rounded bg-green-600/15 dark:bg-[#33FB1F]/20 font-mono text-[9px] font-bold"></span>
 				</a>
-				<a data-app-id="windows-pattn" href="https://github.com/patterniha/PattN/releases/latest/download/PattN-windows-64.zip" target="_blank" class="w-full py-3 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-md text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5">
-					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-					ویندوز (PattN)
+				<a data-app-id="android-arasclient" href="https://github.com/ArasTey/ArasClient/releases/latest" target="_blank" class="w-full py-3 px-2 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-md text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
+					<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+					<span>اندروید (ArasClient)</span>
+					<span data-app-ver dir="ltr" class="hidden px-1.5 py-0.5 rounded bg-green-600/15 dark:bg-[#33FB1F]/20 font-mono text-[9px] font-bold"></span>
+				</a>
+				<a data-app-id="windows-pattn" href="https://github.com/patterniha/PattN/releases/latest/download/PattN-windows-64.zip" target="_blank" class="sm:col-span-2 w-full py-3 px-2 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-md text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
+					<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+					<span>ویندوز (PattN)</span>
+					<span data-app-ver dir="ltr" class="hidden px-1.5 py-0.5 rounded bg-green-600/15 dark:bg-[#33FB1F]/20 font-mono text-[9px] font-bold"></span>
 				</a>
 			</div>
 			<button onclick="togglePattNgModal(false)" class="w-full py-3.5 bg-red-50/70 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/50 border-2 border-red-500 text-red-600 dark:text-red-400 font-bold rounded-md text-sm transition duration-300 mt-1 shadow-sm">
@@ -8265,16 +8552,23 @@ const HTML_TEMPLATES = {
 										</button>
 									</div>
 								</div>
-								<textarea id="input-ips" placeholder="104.16.0.1&#10;104.17.0.1&#10;162.159.192.1" class="w-full h-24 px-3 py-2.5 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-xs font-mono text-gray-800 dark:text-zinc-100 placeholder-gray-400 transition resize-none shadow-sm"></textarea>
-								<div class="flex items-center justify-between p-3 mt-2 bg-emerald-50/50 dark:bg-emerald-900/10 border border-emerald-200/60 dark:border-emerald-800/40 rounded-lg shadow-sm">
+								<textarea id="input-ips" oninput="if (typeof window.handleManualIpsInput === 'function') window.handleManualIpsInput();" placeholder="104.16.0.1&#10;104.17.0.1&#10;162.159.192.1" class="w-full h-24 px-3 py-2.5 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-xs font-mono text-gray-800 dark:text-zinc-100 placeholder-gray-400 transition resize-none shadow-sm"></textarea>
+								<div id="dialmode-ip-warning" class="hidden p-2.5 bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-800/60 rounded-lg space-y-2 shadow-sm">
+									<div class="flex items-start gap-2">
+										<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+										<span id="dialmode-ip-warning-text" class="text-[10px] font-bold text-amber-800 dark:text-amber-300 leading-relaxed"></span>
+									</div>
+									<button type="button" onclick="window.applyDialModeIps(window.getDialModeValues ? window.getDialModeValues(false) : DEFAULT_DIAL_MODE, true)" class="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-800 dark:text-amber-200 rounded-md text-[10px] font-bold transition cursor-pointer">بازنشانی به مقدار پیشنهادی dialMode</button>
+								</div>
+								<div id="auto-rotate-ip-box" class="flex items-center justify-between p-3 mt-2 bg-emerald-50/50 dark:bg-emerald-900/10 border border-emerald-200/60 dark:border-emerald-800/40 rounded-lg shadow-sm transition-opacity">
 									<div class="flex items-center gap-2">
-										<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-500 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+										<svg id="auto-rotate-ip-icon" class="w-4 h-4 text-emerald-600 dark:text-emerald-500 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
 										<div>
 											<span class="text-xs font-black text-gray-800 dark:text-zinc-200">تعویض خودکار آی‌پی (توصیه می‌شود)</span>
-											<span class="text-[10px] text-gray-500 dark:text-zinc-400 block font-normal mt-0.5">جابجایی آی‌پی‌ها با هر بار رفرش کلاینت</span>
+											<span id="auto-rotate-ip-hint" class="text-[10px] text-gray-500 dark:text-zinc-400 block font-normal mt-0.5">جابجایی آی‌پی‌ها با هر بار رفرش کلاینت</span>
 										</div>
 									</div>
-									<label class="relative inline-flex items-center cursor-pointer select-none">
+									<label id="auto-rotate-ip-label" class="relative inline-flex items-center cursor-pointer select-none">
 										<input type="checkbox" id="input-auto-rotate-ip-toggle" class="sr-only peer" checked>
 										<div class="w-9 h-5 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-zinc-700 peer-checked:bg-emerald-600 transition-colors after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:after:-translate-x-[16px]"></div>
 									</label>
@@ -8396,14 +8690,17 @@ const HTML_TEMPLATES = {
 								<div id="dialmode-settings-container" class="zeus-acc">
 									<div class="zeus-acc-inner">
 									<div class="zeus-acc-body p-3.5 sm:p-4 border-t border-amber-100 dark:border-amber-950 space-y-3 bg-white dark:bg-[#15181e]">
-									<div>
-										<label class="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 mb-1">مقدار dialMode (قابل ویرایش)</label>
-										<input type="text" id="input-dial-mode" value="Decoy222.auto.chatgpt.com" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="if (typeof window.renderDialModePresets === 'function') window.renderDialModePresets();" placeholder="Decoy222.auto.chatgpt.com" dir="ltr" class="w-full px-3 py-2 bg-gray-50 dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500 text-xs sm:text-[11px] font-mono text-gray-800 dark:text-zinc-100 placeholder-gray-400">
+									<div class="space-y-2">
+										<div class="flex items-center justify-between gap-2">
+											<label class="block text-[10px] font-bold text-gray-500 dark:text-zinc-400">مقادیر dialMode فعال (<span id="dialmode-selected-count" class="font-mono text-amber-700 dark:text-amber-300">1</span>)</label>
+											<button type="button" onclick="window.addDialModeField('')" class="px-2 py-1 rounded-md border border-amber-400/70 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[10px] font-bold transition cursor-pointer">+ افزودن فیلد</button>
+										</div>
+										<div id="dialmode-fields-list" class="space-y-1.5"></div>
 									</div>
 									<div class="border border-amber-200/80 dark:border-amber-900/50 rounded-lg overflow-hidden bg-amber-50/30 dark:bg-amber-950/15">
 										<button type="button" onclick="toggleDialModePresetsAccordion()" class="w-full flex items-center justify-between px-3 py-2 bg-amber-100/50 dark:bg-amber-900/30 hover:bg-amber-100/80 dark:hover:bg-amber-900/45 transition cursor-pointer">
 											<span class="text-[10px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-												<span>مقادیر آماده (کلیک برای جایگذاری):</span>
+												<span>مقادیر آماده (کلیک برای فعال / غیرفعال‌سازی):</span>
 												<span id="dialmode-presets-count" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[9px]">54</span>
 											</span>
 											<svg id="dialmode-presets-icon" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
@@ -8683,6 +8980,10 @@ const HTML_TEMPLATES = {
 			</button>
 		</div>
 		<div class="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
+			<div id="ip-selector-dialmode-warning" class="hidden p-3 bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/70 rounded-xl flex items-start gap-2 shadow-sm">
+				<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+				<span id="ip-selector-dialmode-warning-text" class="text-[11px] font-bold text-amber-800 dark:text-amber-300 leading-relaxed"></span>
+			</div>
 			<div id="ip-loading-state" class="text-center text-sm text-gray-500 dark:text-zinc-400 hidden">
 				Loading IPs...
 			</div>
@@ -8742,6 +9043,10 @@ const HTML_TEMPLATES = {
 			</button>
 		</div>
 		<div class="p-5 space-y-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
+			<div id="ip-scanner-dialmode-warning" class="hidden p-3 bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/70 rounded-md flex items-start gap-2 shadow-sm">
+				<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+				<span id="ip-scanner-dialmode-warning-text" class="text-[11px] font-bold text-amber-800 dark:text-amber-300 leading-relaxed"></span>
+			</div>
 			<div class="border border-green-200 dark:border-green-900/50 bg-green-50/50 dark:bg-green-900/10 rounded-md p-4 shadow-sm">
 				<div class="flex items-center gap-2 mb-2">
 					<svg class="w-5 h-5 text-green-600 dark:text-green-500" fill="currentColor" viewBox="0 0 24 24"><path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4482.9993.9993.0004.5511-.4482.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4482.9993.9993 0 .5511-.4482.9997-.9993.9997m11.4045-6.02L19.695 6.183c.1568-.2716.0637-.6182-.2079-.7754-.2716-.1564-.6183-.0633-.775.2082l-1.8584 3.2185c-1.3853-.6328-2.9697-.9881-4.6644-.9881-1.6946 0-3.279.3553-4.664.9881L5.6664 5.6158c-.1567-.2715-.5038-.3646-.775-.2082-.2716.1572-.3647.5038-.2079.7754l1.8136 3.1385C2.963 11.2384 1.1571 14.5422 1 18.4234h22c-.1572-3.8812-1.963-7.185-5.4955-9.102"/></svg>
@@ -9128,7 +9433,7 @@ const HTML_TEMPLATES = {
 	</div>
 ${COMMON_TOAST_HTML}
 <div id="custom-confirm-modal" class="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div id="custom-confirm-card" class="w-full max-w-sm bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transform transition-all scale-95 duration-300">
+	<div id="custom-confirm-card" class="w-full max-w-sm bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transform transition-all scale-95 opacity-0 duration-300">
 		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
 		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-3">تأیید عملیات</h3>
 		<p id="custom-confirm-message" class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium"></p>
@@ -9140,7 +9445,7 @@ ${COMMON_TOAST_HTML}
 	</div>
 </div>
 <div id="loop-warning-modal" class="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div id="loop-warning-card" class="w-full max-w-sm bg-white dark:bg-amoled-card border-2 border-red-600/80 dark:border-red-500/80 rounded-xl shadow-[0_0_30px_rgba(220,38,38,0.3)] overflow-hidden flex flex-col max-h-[90vh] text-center transform transition-all scale-95 duration-300">
+	<div id="loop-warning-card" class="w-full max-w-sm bg-white dark:bg-amoled-card border-2 border-red-600/80 dark:border-red-500/80 rounded-xl shadow-[0_0_30px_rgba(220,38,38,0.3)] overflow-hidden flex flex-col max-h-[90vh] text-center transform transition-all scale-95 opacity-0 duration-300">
 		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col items-center">
 		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-500 mb-4 shadow-inner animate-violent-shake">
 			<svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
@@ -9407,8 +9712,9 @@ ${COMMON_TOAST_HTML}
 		</div>
 		<div class="p-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
 		<p class="text-[11px] text-gray-600 dark:text-gray-400 mb-2.5 font-medium leading-relaxed">میتوانید لوکیشن کانفیگ های مستقیم 🌐 را تغییر دهید</p>
-		<div class="flex flex-col sm:flex-row gap-2.5 mb-3">
-			<label class="flex-1 flex items-center justify-between p-2.5 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-xl cursor-pointer hover:border-purple-500 transition select-none placement-mode-label ring-2 ring-purple-500 border-purple-500 bg-purple-50 dark:bg-purple-900/20">
+		<div id="placement-mode-track" class="relative flex flex-col sm:flex-row gap-2.5 mb-3">
+			<div id="placement-mode-indicator" aria-hidden="true" class="pointer-events-none absolute top-0 left-0 rounded-xl border-2 border-purple-500 bg-purple-50 dark:bg-purple-900/20 shadow-sm z-0 opacity-0"></div>
+			<label class="relative z-10 flex-1 flex items-center justify-between p-2.5 bg-gray-50/70 dark:bg-[#15181e]/70 border border-gray-200 dark:border-amoled-border rounded-xl cursor-pointer hover:border-purple-500 transition select-none placement-mode-label">
 				<div class="flex items-center gap-2">
 					<div class="w-8 h-8 rounded-lg bg-purple-500/20 text-purple-600 dark:text-purple-400 flex items-center justify-center"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg></div>
 					<div class="text-right">
@@ -9418,7 +9724,7 @@ ${COMMON_TOAST_HTML}
 				</div>
 				<input type="radio" name="placement-mode" value="smart" checked class="peer sr-only" onchange="togglePlacementManualMode()">
 			</label>
-			<label class="flex-1 flex items-center justify-between p-2.5 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-xl cursor-pointer hover:border-cyan-500 transition select-none placement-mode-label">
+			<label class="relative z-10 flex-1 flex items-center justify-between p-2.5 bg-gray-50/70 dark:bg-[#15181e]/70 border border-gray-200 dark:border-amoled-border rounded-xl cursor-pointer hover:border-cyan-500 transition select-none placement-mode-label">
 				<div class="flex items-center gap-2">
 					<div class="w-8 h-8 rounded-lg bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 flex items-center justify-center"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg></div>
 					<div class="text-right">
@@ -9432,8 +9738,9 @@ ${COMMON_TOAST_HTML}
 		<div id="placement-manual-section" class="zeus-acc">
 			<div class="zeus-acc-inner">
 			<div class="zeus-acc-body">
-			<div class="grid grid-cols-3 gap-2 mb-2.5">
-				<label class="flex items-center justify-center gap-1.5 p-2 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg cursor-pointer hover:border-cyan-500 transition select-none placement-provider-label ring-2 ring-cyan-500 border-cyan-500 bg-cyan-50 dark:bg-cyan-900/20">
+			<div id="placement-provider-track" class="relative grid grid-cols-3 gap-2 mb-2.5">
+				<div id="placement-provider-indicator" aria-hidden="true" class="pointer-events-none absolute top-0 left-0 rounded-lg border-2 border-cyan-500 bg-cyan-50 dark:bg-cyan-900/25 shadow-sm z-0 opacity-0"></div>
+				<label class="relative z-10 flex items-center justify-center gap-1.5 p-2 bg-gray-50/70 dark:bg-[#15181e]/70 border border-gray-200 dark:border-amoled-border rounded-lg cursor-pointer hover:border-cyan-500 transition select-none placement-provider-label">
 					<input type="radio" name="placement-provider" value="GCP" checked class="peer sr-only" onchange="renderPlacementRegions()">
 					<div class="flex items-center">
 						<svg class="w-4 h-4 ml-1.5" viewBox="0 0 24 24">
@@ -9445,7 +9752,7 @@ ${COMMON_TOAST_HTML}
 						<span class="text-[11px] sm:text-xs font-bold text-gray-700 dark:text-zinc-300 peer-checked:text-cyan-600 dark:peer-checked:text-cyan-400 mt-1">GCP</span>
 					</div>
 				</label>
-				<label class="flex items-center justify-center gap-1.5 p-2 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg cursor-pointer hover:border-cyan-500 transition select-none placement-provider-label">
+				<label class="relative z-10 flex items-center justify-center gap-1.5 p-2 bg-gray-50/70 dark:bg-[#15181e]/70 border border-gray-200 dark:border-amoled-border rounded-lg cursor-pointer hover:border-cyan-500 transition select-none placement-provider-label">
 					<input type="radio" name="placement-provider" value="AWS" class="peer sr-only" onchange="renderPlacementRegions()">
 					<div class="flex items-center">
 						<svg class="w-5 h-5 ml-1" viewBox="0 0 24 24" fill="#FF9900">
@@ -9454,7 +9761,7 @@ ${COMMON_TOAST_HTML}
 						<span class="text-[11px] sm:text-xs font-bold text-gray-700 dark:text-zinc-300 peer-checked:text-cyan-600 dark:peer-checked:text-cyan-400 mt-1">AWS</span>
 					</div>
 				</label>
-				<label class="flex items-center justify-center gap-1.5 p-2 bg-gray-50 dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg cursor-pointer hover:border-cyan-500 transition select-none placement-provider-label">
+				<label class="relative z-10 flex items-center justify-center gap-1.5 p-2 bg-gray-50/70 dark:bg-[#15181e]/70 border border-gray-200 dark:border-amoled-border rounded-lg cursor-pointer hover:border-cyan-500 transition select-none placement-provider-label">
 					<input type="radio" name="placement-provider" value="Azure" class="peer sr-only" onchange="renderPlacementRegions()">
 					<div class="flex items-center">
 						<svg class="w-4 h-4 ml-1.5" viewBox="0 0 24 24">
@@ -9542,15 +9849,15 @@ ${COMMON_TOAST_HTML}
 				modal.style.pointerEvents = 'auto';
 				modal.classList.remove('opacity-0', 'pointer-events-none');
 				modal.classList.add('opacity-100', 'pointer-events-auto');
-				card.classList.remove('scale-95');
-				card.classList.add('scale-100');
+				card.classList.remove('opacity-0', 'scale-95');
+				card.classList.add('opacity-100', 'scale-100');
 				if (typeof syncBodyModalScrollLock === 'function') syncBodyModalScrollLock();
 				const cleanup = () => {
 					modal.style.pointerEvents = 'none';
 					modal.classList.remove('opacity-100', 'pointer-events-auto');
 					modal.classList.add('opacity-0', 'pointer-events-none');
-					card.classList.remove('scale-100');
-					card.classList.add('scale-95');
+					card.classList.remove('opacity-100', 'scale-100');
+					card.classList.add('opacity-0', 'scale-95');
 					btnOk.removeEventListener('click', onOk);
 					btnCancel.removeEventListener('click', onCancel);
 					if (typeof syncBodyModalScrollLock === 'function') syncBodyModalScrollLock();
@@ -9613,17 +9920,32 @@ ${COMMON_TOAST_HTML}
 				buttons.forEach(btn => btn.disabled = true);
 				try {
 					let successCount = 0;
+					const deletedNames = [];
 					await Promise.all(usernames.map(async (uname) => {
 						try {
 							const res = await fetch('/api/users/' + encodeURIComponent(uname), { method: 'DELETE' });
-							if (res.ok) { successCount++; window.selectedUsernames.delete(uname); }
+							if (res.ok) { successCount++; deletedNames.push(uname); window.selectedUsernames.delete(uname); }
 						} catch(e) {}
 					}));
+					if (deletedNames.length > 0) {
+						cancelInFlightUsersLoad();
+						window._zeusSuspendSilentPollUntil = Date.now() + 2000;
+						const delExp = Date.now() + 8000;
+						deletedNames.forEach(uname => {
+							if (window._zeusPendingCreatedUsers instanceof Map) window._zeusPendingCreatedUsers.delete(uname);
+							if (window._zeusPendingDeletedUsers instanceof Map) window._zeusPendingDeletedUsers.set(uname, delExp);
+						});
+						if (Array.isArray(window.allUsers)) {
+							const delSet = new Set(deletedNames);
+							window.allUsers = window.allUsers.filter(u => u && !delSet.has(u.username));
+							if (typeof filterAndRenderUsers === 'function') filterAndRenderUsers();
+						}
+					}
 					alert('عملیات حذف گروهی انجام شد. ' + successCount + ' کاربر با موفقیت حذف شدند.');
 				} finally {
 					buttons.forEach(btn => btn.disabled = false);
 					updateBulkActionsBar();
-					await loadUsers(true);
+					await loadUsers(true, true);
 				}
 			}
 		}
@@ -9814,6 +10136,285 @@ ${COMMON_TOAST_HTML}
 			}
 		};
 		const DEFAULT_DIAL_MODE = 'Decoy222.auto.chatgpt.com';
+		const DIALMODE_DEFAULT_IP = '188.114.99.0';
+		window.dialModeFieldsData = [DEFAULT_DIAL_MODE];
+		window._lastDialModeAutoIps = '';
+		window._dialModeCustomIpWarned = false;
+		window.parseDialModeList = function(raw) {
+			const arr = Array.isArray(raw) ? raw : String(raw || '').split(/\\r?\\n/);
+			const seen = new Set();
+			const out = [];
+			arr.forEach(item => {
+				const trimmed = String(item || '').trim();
+				if (!trimmed) return;
+				const key = trimmed.toLowerCase();
+				if (seen.has(key)) return;
+				seen.add(key);
+				out.push(trimmed);
+			});
+			return out;
+		};
+		window.getDialModeValues = function(includeEmpty = false) {
+			const rawList = Array.isArray(window.dialModeFieldsData) ? window.dialModeFieldsData : [];
+			if (includeEmpty) return rawList.map(v => String(v || ''));
+			return window.parseDialModeList(rawList);
+		};
+		window.getDialModeSerialized = function() {
+			return window.getDialModeValues(false).join('\\n');
+		};
+		window.setDialModeFieldsFromRaw = function(raw) {
+			const parsed = window.parseDialModeList(raw);
+			window.dialModeFieldsData = parsed.length > 0 ? parsed : [DEFAULT_DIAL_MODE];
+			window.renderDialModeFields();
+			window.renderDialModePresets();
+		};
+		window.escDialModeAttr = function(str) {
+			return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+		};
+		window.zeusPulseClass = function(el, cls, ms = 360) {
+			if (!el) return;
+			el.classList.remove(cls);
+			void el.offsetWidth;
+			el.classList.add(cls);
+			if (el._zeusPulseTimer) clearTimeout(el._zeusPulseTimer);
+			el._zeusPulseTimer = setTimeout(() => {
+				el._zeusPulseTimer = null;
+				el.classList.remove(cls);
+			}, ms);
+		};
+		window.zeusReveal = function(el, cls = 'zeus-fade-slide') {
+			if (!el) return;
+			const reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+			if (reduced) { el.classList.remove('zeus-fade-slide', 'zeus-swap-left', 'zeus-swap-right'); return; }
+			el.classList.remove('zeus-fade-slide', 'zeus-swap-left', 'zeus-swap-right');
+			void el.offsetWidth;
+			el.classList.add(cls);
+		};
+		window.zeusUpdatePill = function(indEl, btnEl, instant = false) {
+			if (!indEl || !btnEl) return;
+			const w = btnEl.offsetWidth;
+			const h = btnEl.offsetHeight;
+			if (!w || !h) return;
+			const apply = () => {
+				indEl.style.width = w + 'px';
+				indEl.style.height = h + 'px';
+				indEl.style.transform = 'translate3d(' + btnEl.offsetLeft + 'px, ' + btnEl.offsetTop + 'px, 0)';
+				indEl.style.opacity = '1';
+			};
+			if (instant || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+				indEl.style.transition = 'none';
+				apply();
+				void indEl.offsetWidth;
+				indEl.style.removeProperty('transition');
+			} else {
+				apply();
+			}
+		};
+		window.renderDialModeFields = function(enterIdx = -1) {
+			const listEl = document.getElementById('dialmode-fields-list');
+			const countEl = document.getElementById('dialmode-selected-count');
+			const fields = Array.isArray(window.dialModeFieldsData) ? window.dialModeFieldsData : [];
+			if (countEl) countEl.textContent = String(fields.filter(v => String(v || '').trim().length > 0).length);
+			if (!listEl) return;
+			if (fields.length === 0) {
+				listEl.innerHTML = '<div class="px-3 py-2.5 rounded-lg border border-dashed border-amber-300/80 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20 text-[10px] font-bold text-amber-700 dark:text-amber-300 text-center zeus-fade-slide">هیچ dialMode انتخاب نشده؛ از لیست پایین کلیک کنید یا «+ افزودن فیلد» بزنید.</div>';
+				return;
+			}
+			listEl.innerHTML = fields.map((val, idx) => {
+				const safeVal = window.escDialModeAttr(val);
+				const enterCls = idx === enterIdx ? ' zeus-item-enter' : '';
+				return '<div class="flex items-center gap-1.5' + enterCls + '" data-dm-row="' + idx + '">' +
+					'<span class="w-5 h-5 flex-shrink-0 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[9px] font-black flex items-center justify-center">' + (idx + 1) + '</span>' +
+					'<input type="text" data-dm-idx="' + idx + '" value="' + safeVal + '" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="window.onDialModeFieldInput(' + idx + ', this.value)" placeholder="Decoy222.auto.chatgpt.com" dir="ltr" class="flex-1 min-w-0 px-3 py-2 bg-gray-50 dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500 text-xs sm:text-[11px] font-mono text-gray-800 dark:text-zinc-100 placeholder-gray-400">' +
+					'<button type="button" onclick="window.removeDialModeField(' + idx + ')" title="حذف" class="w-8 h-8 flex-shrink-0 rounded-lg border border-red-300/70 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-600 dark:text-red-400 flex items-center justify-center transition cursor-pointer">' +
+						'<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>' +
+					'</button>' +
+				'</div>';
+			}).join('');
+		};
+		window.addDialModeField = function(initialVal = '') {
+			if (!Array.isArray(window.dialModeFieldsData)) window.dialModeFieldsData = [];
+			window.dialModeFieldsData.push(String(initialVal || ''));
+			window.renderDialModeFields(window.dialModeFieldsData.length - 1);
+			window.renderDialModePresets();
+			if (window.isDialModeActive()) {
+				window.updateDialModeIpWarning(true, window.getDialModeValues(false));
+			}
+			const listEl = document.getElementById('dialmode-fields-list');
+			if (listEl) {
+				const inputs = listEl.querySelectorAll('input[data-dm-idx]');
+				const last = inputs[inputs.length - 1];
+				if (last) last.focus();
+			}
+		};
+		window.removeDialModeField = function(idx) {
+			if (!Array.isArray(window.dialModeFieldsData)) return;
+			if (idx < 0 || idx >= window.dialModeFieldsData.length) return;
+			window.dialModeFieldsData.splice(idx, 1);
+			window.renderDialModeFields();
+			window.renderDialModePresets();
+			if (window.isDialModeActive()) {
+				const vals = window.getDialModeValues(false);
+				window.applyDialModeIps(vals, false);
+			}
+		};
+		window.onDialModeFieldInput = function(idx, val) {
+			if (!Array.isArray(window.dialModeFieldsData)) window.dialModeFieldsData = [];
+			window.dialModeFieldsData[idx] = val;
+			const countEl = document.getElementById('dialmode-selected-count');
+			if (countEl) countEl.textContent = String(window.dialModeFieldsData.filter(v => String(v || '').trim().length > 0).length);
+			if (typeof window.renderDialModePresets === 'function') window.renderDialModePresets();
+			if (!window.isDialModeActive()) return;
+			const vals = window.getDialModeValues(false);
+			window.updateDialModeIpWarning(true, vals);
+			const domain = window.extractDialModeDomain(val);
+			const trimmed = String(val || '').trim().toLowerCase();
+			if (domain || trimmed.startsWith('oob.') || trimmed.startsWith('ttl.')) {
+				const ipsEl = document.getElementById('input-ips');
+				const currentVal = ipsEl ? ipsEl.value.trim() : '';
+				if (!currentVal || currentVal === window._lastDialModeAutoIps) {
+					window.applyDialModeIps(vals, false);
+				}
+			}
+		};
+		window.isDialModeActive = function() {
+			const toggle = document.getElementById('input-dialmode-settings-toggle');
+			return Boolean(toggle && toggle.checked);
+		};
+		window.extractDialModeDomain = function(val) {
+			const raw = String(val || '').trim();
+			const match = raw.match(/^decoy[^.]*\\.[^.]+\\.(.+)$/i);
+			if (!match) return '';
+			const candidate = match[1].trim().toLowerCase();
+			if (/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(candidate)) {
+				return candidate;
+			}
+			return '';
+		};
+		window.buildDialModeIpsList = function(dialValOrList) {
+			const list = window.parseDialModeList(dialValOrList);
+			const domains = [];
+			const seen = new Set();
+			list.forEach(item => {
+				const domain = window.extractDialModeDomain(item);
+				if (domain && !seen.has(domain)) {
+					seen.add(domain);
+					domains.push(domain);
+				}
+			});
+			return [...domains, DIALMODE_DEFAULT_IP];
+		};
+		window.countEffectiveIpDialPairs = function(ipsList, dialList) {
+			const cleanIps = Array.isArray(ipsList) ? ipsList.map(x => String(x || '').trim()).filter(Boolean) : [];
+			const cleanDials = window.parseDialModeList(dialList);
+			if (cleanIps.length === 0) return cleanDials.length > 0 ? cleanDials.length : 1;
+			if (cleanDials.length <= 1) return cleanIps.length;
+			const decoySet = new Set(cleanDials.map(window.extractDialModeDomain).filter(Boolean));
+			let total = 0;
+			cleanIps.forEach(rawIp => {
+				let ip = rawIp;
+				const bMatch = ip.match(/^\\[(.*?)\\]/);
+				if (bMatch) ip = bMatch[1];
+				else if (ip.split(':').length === 2) ip = ip.split(':')[0];
+				const ipLower = ip.toLowerCase();
+				cleanDials.forEach(dm => {
+					const dom = window.extractDialModeDomain(dm);
+					if (decoySet.has(ipLower) && dom !== ipLower) return;
+					total++;
+				});
+			});
+			return total > 0 ? total : cleanIps.length;
+		};
+		window.getDialModeWarningMessage = function(dialValOrList) {
+			const list = window.buildDialModeIpsList(dialValOrList);
+			const domains = list.filter(x => x !== DIALMODE_DEFAULT_IP);
+			if (domains.length === 1) {
+				return 'با فعال بودن dialMode بهتر است فقط از دامنه ' + domains[0] + ' و آی‌پی ' + DIALMODE_DEFAULT_IP + ' استفاده کنید؛ به‌دلیل جفت‌سازی IP و SNI روی CDNها، آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
+			}
+			if (domains.length > 1) {
+				const shown = domains.length > 3 ? (domains.slice(0, 3).join('، ') + ' و ...') : domains.join('، ');
+				return 'با فعال بودن dialMode بهتر است فقط از دامنه‌های طعمه (' + shown + ') و آی‌پی ' + DIALMODE_DEFAULT_IP + ' استفاده کنید؛ به‌دلیل جفت‌سازی IP و SNI روی CDNها، آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
+			}
+			return 'با فعال بودن dialMode بهتر است از آی‌پی ' + DIALMODE_DEFAULT_IP + ' (یا دامنه/آی‌پی هم‌خوان با dialMode انتخاب‌شده) استفاده کنید؛ آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
+		};
+		window.setAutoRotateIpState = function(disabled) {
+			const toggle = document.getElementById('input-auto-rotate-ip-toggle');
+			const box = document.getElementById('auto-rotate-ip-box');
+			const label = document.getElementById('auto-rotate-ip-label');
+			const hint = document.getElementById('auto-rotate-ip-hint');
+			const icon = document.getElementById('auto-rotate-ip-icon');
+			if (toggle) {
+				if (disabled) toggle.checked = false;
+				toggle.disabled = disabled;
+			}
+			if (box) {
+				box.classList.toggle('opacity-50', disabled);
+				box.classList.toggle('cursor-not-allowed', disabled);
+			}
+			if (label) {
+				label.classList.toggle('cursor-pointer', !disabled);
+				label.classList.toggle('cursor-not-allowed', disabled);
+				label.classList.toggle('pointer-events-none', disabled);
+			}
+			if (icon) {
+				icon.classList.toggle('animate-pulse', !disabled);
+			}
+			if (hint) {
+				hint.textContent = disabled
+					? 'در حالت dialMode غیرفعال است تا آی‌پی تصادفی جایگزین نشود'
+					: 'جابجایی آی‌پی‌ها با هر بار رفرش کلاینت';
+			}
+		};
+		window.updateDialModeIpWarning = function(show, dialVal) {
+			const msg = window.getDialModeWarningMessage(dialVal !== undefined ? dialVal : window.getDialModeValues(false));
+			[
+				['dialmode-ip-warning', 'dialmode-ip-warning-text'],
+				['ip-selector-dialmode-warning', 'ip-selector-dialmode-warning-text'],
+				['ip-scanner-dialmode-warning', 'ip-scanner-dialmode-warning-text']
+			].forEach(([boxId, textId]) => {
+				const box = document.getElementById(boxId);
+				const txt = document.getElementById(textId);
+				if (box) {
+					const wasHidden = box.classList.contains('hidden');
+					box.classList.toggle('hidden', !show);
+					if (show && wasHidden && typeof window.zeusReveal === 'function') window.zeusReveal(box);
+				}
+				if (txt && show) txt.textContent = msg;
+			});
+		};
+		window.applyDialModeIps = function(dialVal, showNotice = false) {
+			const ipsEl = document.getElementById('input-ips');
+			const targetList = window.buildDialModeIpsList(dialVal);
+			const targetVal = targetList.join('\\n');
+			if (ipsEl) ipsEl.value = targetVal;
+			window._lastDialModeAutoIps = targetVal;
+			window._dialModeCustomIpWarned = false;
+			window.updateDialModeIpWarning(window.isDialModeActive(), dialVal);
+			if (showNotice && typeof showToast === 'function') {
+				showToast('✅ لیست آی‌پی به مقدار پیشنهادی dialMode تنظیم شد (' + targetList.length + ' مورد).');
+			}
+		};
+		window.onDialModeInput = function(val) {
+			if (window.onDialModeFieldInput) window.onDialModeFieldInput(0, val);
+		};
+		window.handleManualIpsInput = function() {
+			if (!window.isDialModeActive()) return;
+			const dialVals = window.getDialModeValues(false);
+			const allowed = new Set(window.buildDialModeIpsList(dialVals).map(x => x.toLowerCase()));
+			const ipsEl = document.getElementById('input-ips');
+			const lines = (ipsEl?.value || '').split('\\n').map(l => l.trim()).filter(Boolean);
+			const hasCustom = lines.some(l => !allowed.has(l.toLowerCase()));
+			window.updateDialModeIpWarning(true, dialVals);
+			if (hasCustom && !window._dialModeCustomIpWarned) {
+				window._dialModeCustomIpWarned = true;
+				window.zeusPulseClass(document.getElementById('dialmode-ip-warning'), 'zeus-nudge', 380);
+				if (typeof showToast === 'function') {
+					showToast('⚠️ ' + window.getDialModeWarningMessage(dialVals));
+				}
+			} else if (!hasCustom) {
+				window._dialModeCustomIpWarned = false;
+			}
+		};
 		window.setNonTlsPortsState = function(disabled) {
 			document.querySelectorAll('input[name="ports"]').forEach(cb => {
 				if (nonTlsPorts.includes(cb.value)) {
@@ -9826,12 +10427,14 @@ ${COMMON_TOAST_HTML}
 				}
 			});
 		};
-		window.enforceDialModeTlsOnlyPorts = function(showNotice) {
+		window.enforceDialModeTlsOnlyPorts = function(showNotice, autoCheckAllTls = false) {
 			let turnedOffAny = false;
 			document.querySelectorAll('input[name="ports"]').forEach(cb => {
 				if (nonTlsPorts.includes(cb.value) && cb.checked) {
 					cb.checked = false;
 					turnedOffAny = true;
+				} else if (autoCheckAllTls && tlsPorts.includes(cb.value)) {
+					cb.checked = true;
 				}
 			});
 			window.setNonTlsPortsState(true);
@@ -9893,13 +10496,15 @@ ${COMMON_TOAST_HTML}
 			const countEl = document.getElementById('dialmode-presets-count');
 			if (countEl) countEl.innerText = DIALMODE_PRESETS.length;
 			if (!grid) return;
-			const currentVal = (document.getElementById('input-dial-mode')?.value || '').trim();
+			const activeSet = new Set(window.getDialModeValues(false).map(v => v.toLowerCase()));
 			grid.innerHTML = DIALMODE_PRESETS.map(val => {
-				const isActive = currentVal === val;
+				const isActive = activeSet.has(val.toLowerCase());
 				const cls = isActive
-					? 'w-full min-w-0 px-2.5 py-1.5 rounded-lg border-2 border-amber-500 bg-amber-100/80 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-[10px] font-mono font-bold transition text-left cursor-pointer truncate'
-					: 'w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/30 hover:border-amber-500 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-bold transition text-left cursor-pointer truncate';
-				return '<button type="button" data-preset="' + val + '" onclick="applyDialModePreset(this.dataset.preset)" title="' + val + '" class="' + cls + '" dir="ltr">' + val + '</button>';
+					? 'w-full min-w-0 px-2.5 py-1.5 rounded-lg border-2 border-amber-500 bg-amber-100/90 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 text-[10px] font-mono font-bold transition text-left cursor-pointer truncate flex items-center gap-1'
+					: 'w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/30 hover:border-amber-500 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-bold transition text-left cursor-pointer truncate flex items-center gap-1';
+				const safeVal = window.escDialModeAttr(val);
+				const prefix = isActive ? '<span class="text-emerald-600 dark:text-emerald-400 font-black flex-shrink-0">✓</span>' : '<span class="opacity-40 flex-shrink-0">+</span>';
+				return '<button type="button" data-preset="' + safeVal + '" onclick="applyDialModePreset(this.dataset.preset)" title="' + safeVal + '" class="' + cls + '" dir="ltr">' + prefix + '<span class="truncate">' + safeVal + '</span></button>';
 			}).join('');
 		};
 		window._zeusAccSeqMap = window._zeusAccSeqMap || new WeakMap();
@@ -9908,6 +10513,7 @@ ${COMMON_TOAST_HTML}
 			const icon = typeof iconOrId === 'string' ? document.getElementById(iconOrId) : iconOrId;
 			if (!el) return;
 			const shouldOpen = Boolean(open);
+			const reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 			const seq = (window._zeusAccSeqMap.get(el) || 0) + 1;
 			window._zeusAccSeqMap.set(el, seq);
 			if (el._zeusAccTimer) {
@@ -9915,12 +10521,12 @@ ${COMMON_TOAST_HTML}
 				el._zeusAccTimer = null;
 			}
 			if (icon) icon.classList.toggle('rotate-180', shouldOpen);
-			if (instant) {
+			if (instant || reduced) {
 				el.style.transition = 'none';
 				el.classList.toggle('is-open', shouldOpen);
 				el.classList.toggle('is-settled', shouldOpen);
 				void el.offsetHeight;
-				el.style.transition = '';
+				el.style.removeProperty('transition');
 				return;
 			}
 			if (shouldOpen) {
@@ -9951,32 +10557,69 @@ ${COMMON_TOAST_HTML}
 		window.toggleDialModeSettingsInputs = function(show, silent = false) {
 			const container = document.getElementById('dialmode-settings-container');
 			const icon = document.getElementById('dialmode-settings-icon');
-			const dialInput = document.getElementById('input-dial-mode');
 			if (container) {
 				if (show) {
 					window.setZeusAccordion(container, icon, true, silent);
-					if (dialInput && !dialInput.value.trim()) dialInput.value = DEFAULT_DIAL_MODE;
+					if (!Array.isArray(window.dialModeFieldsData) || window.getDialModeValues(false).length === 0) {
+						window.dialModeFieldsData = [DEFAULT_DIAL_MODE];
+					}
+					const activeDialVals = window.getDialModeValues(false);
+					window.renderDialModeFields();
 					window.renderDialModePresets();
 					window.disableOtherOptimizationModes('dialmode');
-					window.enforceDialModeTlsOnlyPorts(!silent);
+					window.enforceDialModeTlsOnlyPorts(!silent, !silent);
+					window.setAutoRotateIpState(true);
+					const ipsEl = document.getElementById('input-ips');
+					if (!silent || !ipsEl || !ipsEl.value.trim()) {
+						window.applyDialModeIps(activeDialVals, false);
+					} else {
+						window._lastDialModeAutoIps = window.buildDialModeIpsList(activeDialVals).join('\\n');
+						window.updateDialModeIpWarning(true, activeDialVals);
+					}
+					if (!silent && typeof showToast === 'function') {
+						showToast('🔒 تمام پورت‌های TLS فعال و تعویض خودکار آی‌پی خاموش شد.');
+					}
 				} else {
 					window.setZeusAccordion(container, icon, false, silent);
 					window.toggleDialModePresetsAccordion(false);
 					window.setNonTlsPortsState(false);
+					window.setAutoRotateIpState(false);
+					window.updateDialModeIpWarning(false);
+					window._dialModeCustomIpWarned = false;
 				}
 			}
 		};
 		window.applyDialModePreset = function(val) {
-			const dialInput = document.getElementById('input-dial-mode');
-			if (dialInput) dialInput.value = val;
+			if (!Array.isArray(window.dialModeFieldsData)) window.dialModeFieldsData = [];
+			const key = String(val || '').trim().toLowerCase();
+			if (!key) return;
+			const existingIdx = window.dialModeFieldsData.findIndex(item => String(item || '').trim().toLowerCase() === key);
 			const toggle = document.getElementById('input-dialmode-settings-toggle');
+			let action = 'added';
+			let addedIdx = -1;
+			if (existingIdx !== -1 && toggle && toggle.checked) {
+				window.dialModeFieldsData.splice(existingIdx, 1);
+				action = 'removed';
+			} else if (existingIdx === -1) {
+				if (window.dialModeFieldsData.length === 1 && !String(window.dialModeFieldsData[0] || '').trim()) {
+					window.dialModeFieldsData[0] = val;
+					addedIdx = 0;
+				} else {
+					window.dialModeFieldsData.push(val);
+					addedIdx = window.dialModeFieldsData.length - 1;
+				}
+			}
 			if (toggle && !toggle.checked) {
 				toggle.checked = true;
 				window.toggleDialModeSettingsInputs(true);
 			} else {
+				window.renderDialModeFields(addedIdx);
 				window.renderDialModePresets();
+				window.applyDialModeIps(window.getDialModeValues(false), false);
 			}
-			if (typeof showToast === 'function') { showToast('⚡ مقدار dialMode اعمال شد: ' + val); }
+			if (typeof showToast === 'function') {
+				showToast(action === 'removed' ? ('➖ حذف شد: ' + val) : ('✅ اضافه شد: ' + val));
+			}
 		};
 		window.toggleAdvancedSettingsInputs = function(show) {
 			const container = document.getElementById('advanced-settings-container');
@@ -10066,6 +10709,21 @@ ${COMMON_TOAST_HTML}
 				if (activeBtn) window.updateUserTabIndicator(activeBtn, true);
 			}
 		});
+		if (typeof ResizeObserver !== 'undefined') {
+			document.addEventListener('DOMContentLoaded', () => {
+				const tabsTrack = document.getElementById('user-modal-tabs-track');
+				if (tabsTrack) {
+					const ro = new ResizeObserver(() => {
+						const modal = document.getElementById('user-modal');
+						if (modal && !modal.classList.contains('pointer-events-none')) {
+							const activeBtn = tabsTrack.querySelector('.user-modal-tab-btn.active');
+							if (activeBtn) window.updateUserTabIndicator(activeBtn, true);
+						}
+					});
+					ro.observe(tabsTrack);
+				}
+			});
+		}
 		window.switchUserTab = function(tabId, instant = false) {
 			const tabs = [{ id: 'tab-user-info', btn: 'tab-btn-user-info'}, { id: 'tab-ports-network', btn: 'tab-btn-ports-network'}, { id: 'tab-proxy-settings', btn: 'tab-btn-proxy-settings' }];
 			const prevId = window._activeUserTabId || 'tab-user-info';
@@ -10076,12 +10734,16 @@ ${COMMON_TOAST_HTML}
 			const scrollBody = document.getElementById('user-modal-scroll-body');
 			const userModal = document.getElementById('user-modal');
 			const isModalVisible = Boolean(userModal && !userModal.classList.contains('pointer-events-none'));
-			const shouldAnimate = !instant && isModalVisible && prevId !== tabId && prevIdx !== -1;
+			const reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+			const shouldAnimate = !instant && !reduced && isModalVisible && prevId !== tabId && prevIdx !== -1;
 			if (window._tabAnimTimer) {
 				clearTimeout(window._tabAnimTimer);
 				window._tabAnimTimer = null;
 			}
-			if (stage) stage.classList.remove('is-animating');
+			if (stage) {
+				stage.classList.remove('is-animating');
+				stage.style.minHeight = '';
+			}
 			tabs.forEach(t => {
 				const panel = document.getElementById(t.id);
 				const btn = document.getElementById(t.btn);
@@ -10116,12 +10778,17 @@ ${COMMON_TOAST_HTML}
 					const isMobile = window.innerWidth < 768;
 					const enterOffset = isMobile ? ('translate3d(' + (-34 * dir) + 'px, 0, 0)') : ('translate3d(0, ' + (22 * dir) + 'px, 0)');
 					const leaveOffset = isMobile ? ('translate3d(' + (34 * dir) + 'px, 0, 0)') : ('translate3d(0, ' + (-22 * dir) + 'px, 0)');
-					if (stage) stage.classList.add('is-animating');
+					const prevHeight = prevPanel.offsetHeight || 0;
+					const prevStartOpacity = getComputedStyle(prevPanel).opacity || '1';
+					if (stage) {
+						if (prevHeight > 0) stage.style.minHeight = prevHeight + 'px';
+						stage.classList.add('is-animating');
+					}
 					if (scrollBody && scrollBody.scrollTop > 0) scrollBody.scrollTop = 0;
 					prevPanel.classList.remove('hidden');
 					prevPanel.classList.add('zeus-tab-leaving');
 					prevPanel.style.transition = 'none';
-					prevPanel.style.opacity = '1';
+					prevPanel.style.opacity = prevStartOpacity;
 					prevPanel.style.transform = 'translate3d(0, 0, 0)';
 					nextPanel.classList.remove('hidden', 'zeus-tab-leaving');
 					nextPanel.style.position = 'relative';
@@ -10139,7 +10806,10 @@ ${COMMON_TOAST_HTML}
 					nextPanel.style.transform = 'translate3d(0, 0, 0)';
 					window._tabAnimTimer = setTimeout(() => {
 						window._tabAnimTimer = null;
-						if (stage) stage.classList.remove('is-animating');
+						if (stage) {
+							stage.classList.remove('is-animating');
+							stage.style.minHeight = '';
+						}
 						prevPanel.classList.remove('zeus-tab-leaving');
 						prevPanel.classList.add('hidden');
 						[prevPanel, nextPanel].forEach(el => {
@@ -10230,8 +10900,7 @@ ${COMMON_TOAST_HTML}
 				const advSettingsToggle = document.getElementById('input-advanced-settings-toggle');
 				if (advSettingsToggle) advSettingsToggle.checked = false;
 				if (typeof window.toggleAdvancedSettingsInputs === 'function') window.toggleAdvancedSettingsInputs(false);
-				const dialInput = document.getElementById('input-dial-mode');
-				if (dialInput) dialInput.value = DEFAULT_DIAL_MODE;
+				if (typeof window.setDialModeFieldsFromRaw === 'function') window.setDialModeFieldsFromRaw(DEFAULT_DIAL_MODE);
 				const dialModeToggle = document.getElementById('input-dialmode-settings-toggle');
 				if (dialModeToggle) dialModeToggle.checked = false;
 				if (typeof window.toggleDialModeSettingsInputs === 'function') window.toggleDialModeSettingsInputs(false);
@@ -10333,11 +11002,10 @@ ${COMMON_TOAST_HTML}
 				if (response.ok) {
 					const createData = await response.json().catch(() => ({}));
 					showToast('کاربر مستقیم (بدون پروکسی) با موفقیت ایجاد شد.');
-					if (createData && createData.user && typeof upsertLocalUserAndRender === 'function') {
-						upsertLocalUserAndRender(createData.user);
-					}
+					const renderedLocally = Boolean(createData && createData.user && typeof upsertLocalUserAndRender === 'function');
+					if (renderedLocally) upsertLocalUserAndRender(createData.user);
 					if (typeof syncUsersWithRetry === 'function') {
-						await syncUsersWithRetry(username);
+						await syncUsersWithRetry(username, renderedLocally ? 540 : 0);
 					} else {
 						await loadUsers(true, true);
 					}
@@ -10479,11 +11147,10 @@ ${COMMON_TOAST_HTML}
 				if (response.ok) {
 					const createData = await response.json().catch(() => ({}));
 					showToast('کاربر مولتی لوکیشن با موفقیت ایجاد شد.');
-					if (createData && createData.user && typeof upsertLocalUserAndRender === 'function') {
-						upsertLocalUserAndRender(createData.user);
-					}
+					const renderedLocally = Boolean(createData && createData.user && typeof upsertLocalUserAndRender === 'function');
+					if (renderedLocally) upsertLocalUserAndRender(createData.user);
 					if (typeof syncUsersWithRetry === 'function') {
-						await syncUsersWithRetry(username);
+						await syncUsersWithRetry(username, renderedLocally ? 540 : 0);
 					} else {
 						await loadUsers(true, true);
 					}
@@ -10588,7 +11255,11 @@ async function loadTgProxyStatus(isSilent = false) {
 			} else {
 				tokenBadge.className = 'font-bold text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400';
 				tokenBadge.innerText = 'ثبت نشده';
-				if (tokenActions) tokenActions.classList.remove('hidden');
+				if (tokenActions) {
+					const wasHidden = tokenActions.classList.contains('hidden');
+					tokenActions.classList.remove('hidden');
+					if (wasHidden && typeof window.zeusReveal === 'function') window.zeusReveal(tokenActions);
+				}
 			}
 		}
 		if (data.configured && data.secret) {
@@ -11066,6 +11737,32 @@ const PLACEMENT_DATA = {
 				}
 			}
 		}
+		window._lastPlacementProvider = null;
+		function updatePlacementModePill(instant = false) {
+			const ind = document.getElementById('placement-mode-indicator');
+			const checkedInput = document.querySelector('input[name="placement-mode"]:checked');
+			const activeLbl = checkedInput ? checkedInput.closest('.placement-mode-label') : null;
+			if (!ind) return;
+			if (!activeLbl) { ind.style.opacity = '0'; return; }
+			const isSmart = checkedInput.value === 'smart';
+			ind.className = 'pointer-events-none absolute top-0 left-0 rounded-xl border-2 shadow-sm z-0 ' +
+				(isSmart ? 'border-purple-500 bg-purple-50 dark:bg-purple-900/25' : 'border-cyan-500 bg-cyan-50 dark:bg-cyan-900/25');
+			window.zeusUpdatePill(ind, activeLbl, instant);
+		}
+		function updatePlacementProviderPill(instant = false) {
+			const ind = document.getElementById('placement-provider-indicator');
+			const checkedInput = document.querySelector('input[name="placement-provider"]:checked');
+			const activeLbl = checkedInput ? checkedInput.closest('.placement-provider-label') : null;
+			if (!ind || !activeLbl) return;
+			window.zeusUpdatePill(ind, activeLbl, instant);
+		}
+		window.addEventListener('resize', () => {
+			const pm = document.getElementById('placement-modal');
+			if (pm && !pm.classList.contains('pointer-events-none')) {
+				updatePlacementModePill(true);
+				updatePlacementProviderPill(true);
+			}
+		});
 		function togglePlacementManualMode(immediate = false) {
 			const checkedInput = document.querySelector('input[name="placement-mode"]:checked');
 			const mode = checkedInput ? checkedInput.value : 'none';
@@ -11073,16 +11770,14 @@ const PLACEMENT_DATA = {
 			const hiddenInput = document.getElementById('selected-placement-region');
 			const submitBtn = document.getElementById('placement-submit-btn');
 			document.querySelectorAll('.placement-mode-label').forEach(lbl => {
-				lbl.classList.remove('ring-2', 'ring-cyan-500', 'border-cyan-500', 'bg-cyan-50', 'dark:bg-cyan-900/20', 'ring-purple-500', 'border-purple-500', 'bg-purple-50', 'dark:bg-purple-900/20');
-				if (lbl.querySelector('input').checked) {
-					if (mode === 'smart') {
-						lbl.classList.add('ring-2', 'ring-purple-500', 'border-purple-500', 'bg-purple-50', 'dark:bg-purple-900/20');
-					} else if (mode === 'manual') { lbl.classList.add('ring-2', 'ring-cyan-500', 'border-cyan-500', 'bg-cyan-50', 'dark:bg-cyan-900/20'); }
-				}
+				lbl.classList.remove('border-cyan-500', 'border-purple-500', 'ring-2', 'ring-cyan-500', 'ring-purple-500', 'bg-cyan-50', 'dark:bg-cyan-900/20', 'bg-purple-50', 'dark:bg-purple-900/20');
+				lbl.classList.toggle('is-pill-active', Boolean(lbl.querySelector('input').checked));
 			});
+			updatePlacementModePill(immediate);
 			if (mode === 'manual') {
 				window.setZeusAccordion(manualSection, null, true, immediate);
-				renderPlacementRegions();
+				renderPlacementRegions(immediate);
+				requestAnimationFrame(() => updatePlacementProviderPill(true));
 			} else if (mode === 'smart') {
 				window.setZeusAccordion(manualSection, null, false, immediate);
 				hiddenInput.value = 'smart';
@@ -11093,21 +11788,29 @@ const PLACEMENT_DATA = {
 				submitBtn.disabled = true;
 			}
 		}
-		function renderPlacementRegions() {
+		function renderPlacementRegions(immediate = false) {
 			const provider = document.querySelector('input[name="placement-provider"]:checked').value;
+			const providerOrder = ['GCP', 'AWS', 'Azure'];
+			const prevProv = window._lastPlacementProvider;
+			const prevIdx = providerOrder.indexOf(prevProv);
+			const nextIdx = providerOrder.indexOf(provider);
+			const shouldSlide = !immediate && prevProv && prevProv !== provider;
+			window._lastPlacementProvider = provider;
 			const list = document.getElementById('placement-regions-list');
 			const hiddenInput = document.getElementById('selected-placement-region');
 			const submitBtn = document.getElementById('placement-submit-btn');
 			document.querySelectorAll('.placement-provider-label').forEach(lbl => {
 				lbl.classList.remove('ring-2', 'ring-cyan-500', 'border-cyan-500', 'bg-cyan-50', 'dark:bg-cyan-900/20');
-				if (lbl.querySelector('input').checked) { lbl.classList.add('ring-2', 'ring-cyan-500', 'border-cyan-500', 'bg-cyan-50', 'dark:bg-cyan-900/20'); }
+				lbl.classList.toggle('is-pill-active', Boolean(lbl.querySelector('input').checked));
 			});
+			updatePlacementProviderPill(immediate);
 			const regions = [...PLACEMENT_DATA.providers[provider].regions].sort((a, b) =>
 				a.country.localeCompare(b.country, 'en') ||
 				a.location.localeCompare(b.location, 'en') ||
 				a.id.localeCompare(b.id, 'en')
 			);
 			list.innerHTML = '';
+			if (shouldSlide) list.scrollTop = 0;
 			let hasSelectionInProvider = false;
 			const currentSelected = (hiddenInput.value || '').toLowerCase();
 			regions.forEach(reg => {
@@ -11119,9 +11822,10 @@ const PLACEMENT_DATA = {
 				btn.setAttribute('data-region', regValue);
 				btn.className = 'placement-region-btn grid grid-cols-2 md:grid-cols-3 gap-2 items-center w-full text-center p-2 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg hover:border-cyan-400 dark:hover:border-cyan-500/80 transition-all cursor-pointer shadow-sm text-[11px] font-medium text-gray-800 dark:text-zinc-200 touch-manipulation';
 				if (isSelected) { btn.classList.add('ring-2', 'ring-cyan-500', 'border-cyan-500', 'bg-cyan-50', 'dark:bg-cyan-900/20'); }
-				btn.onclick = function() {
+				btn.onclick = function(ev) {
 					document.querySelectorAll('.placement-region-btn').forEach(b => b.classList.remove('ring-2', 'ring-cyan-500', 'border-cyan-500', 'bg-cyan-50', 'dark:bg-cyan-900/20'));
 					this.classList.add('ring-2', 'ring-cyan-500', 'border-cyan-500', 'bg-cyan-50', 'dark:bg-cyan-900/20');
+					if (ev && ev.isTrusted && typeof window.zeusPulseClass === 'function') window.zeusPulseClass(this, 'zeus-tap-pop', 220);
 					hiddenInput.value = regValue;
 					submitBtn.disabled = false;
 				};
@@ -11130,6 +11834,10 @@ const PLACEMENT_DATA = {
 								'<div class="text-center truncate px-1 min-w-0" title="' + reg.location + '">' + reg.location + '</div>';
 				list.appendChild(btn);
 			});
+			if (shouldSlide && typeof window.zeusReveal === 'function') {
+				const dirCls = (prevIdx !== -1 && nextIdx !== -1 && nextIdx > prevIdx) ? 'zeus-swap-left' : 'zeus-swap-right';
+				window.zeusReveal(list, dirCls);
+			}
 			if (!hasSelectionInProvider) {
 				submitBtn.disabled = true;
 			} else { submitBtn.disabled = false; }
@@ -11198,17 +11906,19 @@ async function openRocketModal(btn) {
 			const btnObj = document.createElement('button');
 			btnObj.type = 'button';
 			btnObj.className = 'rocket-country-btn flex flex-col items-center justify-center gap-1 p-1.5 bg-gray-50 dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-orange-400 dark:hover:border-orange-500/80 transition-all cursor-pointer shadow-sm';
-			btnObj.onclick = function() {
+			btnObj.onclick = function(ev) {
 				document.querySelectorAll('.rocket-country-btn').forEach(b => {
 					b.classList.remove('ring-2', 'ring-orange-500', 'border-orange-500', 'bg-orange-50', 'dark:bg-orange-900/20');
 				});
 				this.classList.add('ring-2', 'ring-orange-500', 'border-orange-500', 'bg-orange-50', 'dark:bg-orange-900/20');
+				if (ev && ev.isTrusted && typeof window.zeusPulseClass === 'function') window.zeusPulseClass(this, 'zeus-tap-pop', 220);
 				hiddenInput.value = country;
 				submitBtn.disabled = false;
 			};
 			btnObj.innerHTML = '<span class="text-xl leading-none flex items-center justify-center pointer-events-none" style="forced-color-adjust:none;color-scheme:light;isolation:isolate;">' + flag + '</span><span class="text-[9px] font-black text-gray-700 dark:text-zinc-300 uppercase">' + country + '</span>';
 			grid.appendChild(btnObj);
 		});
+		if (typeof window.zeusReveal === 'function') window.zeusReveal(grid);
 		submitBtn.disabled = false;
 	} else {
 		grid.innerHTML = '<div class="col-span-full text-center text-[11px] font-bold text-red-500 py-4">پـروکـسـی اختصاصی موجود نیست</div>';
@@ -11298,11 +12008,10 @@ async function executeRocketCreate() {
 		if (response.ok) {
 			const createData = await response.json().catch(() => ({}));
 			showToast('🚀 کاربر تک کشوره با بهترین پینگ با موفقیت ایجاد شد.');
-			if (createData && createData.user && typeof upsertLocalUserAndRender === 'function') {
-				upsertLocalUserAndRender(createData.user);
-			}
+			const renderedLocally = Boolean(createData && createData.user && typeof upsertLocalUserAndRender === 'function');
+			if (renderedLocally) upsertLocalUserAndRender(createData.user);
 			if (typeof syncUsersWithRetry === 'function') {
-				await syncUsersWithRetry(username);
+				await syncUsersWithRetry(username, renderedLocally ? 540 : 0);
 			} else {
 				await loadUsers(true, true);
 			}
@@ -11394,14 +12103,14 @@ async function executeRocketCreate() {
 			const advSettingsToggleCreate = document.getElementById('input-advanced-settings-toggle');
 			if (advSettingsToggleCreate) advSettingsToggleCreate.checked = false;
 			if (typeof window.toggleAdvancedSettingsInputs === 'function') window.toggleAdvancedSettingsInputs(false);
-			const dialInputCreate = document.getElementById('input-dial-mode');
-			if (dialInputCreate) dialInputCreate.value = DEFAULT_DIAL_MODE;
+			if (typeof window.setDialModeFieldsFromRaw === 'function') window.setDialModeFieldsFromRaw(DEFAULT_DIAL_MODE);
 			const dialModeToggleCreate = document.getElementById('input-dialmode-settings-toggle');
 			if (dialModeToggleCreate) dialModeToggleCreate.checked = false;
 			if (typeof window.toggleDialModeSettingsInputs === 'function') window.toggleDialModeSettingsInputs(false);
 		}
 		const themeToggleBtn = document.getElementById('theme-toggle');
 		themeToggleBtn.addEventListener('click', async () => {
+			if (typeof window.zeusPulseClass === 'function') window.zeusPulseClass(themeToggleBtn, 'zeus-pop', 280);
 			let newTheme = 'dark';
 			if (document.documentElement.classList.contains('dark')) {
 				document.documentElement.classList.remove('dark');
@@ -11481,8 +12190,22 @@ async function executeRocketCreate() {
 		window.loadUsersInFlightPromise = null;
 		window.loadUsersInFlightStartedAt = 0;
 		window.loadUsersExplicitInFlight = false;
+		window._zeusPendingCreatedUsers = new Map();
+		window._zeusPendingDeletedUsers = new Map();
+		window._zeusSuspendSilentPollUntil = 0;
+		function cancelInFlightUsersLoad() {
+			window.loadUsersSeq = (window.loadUsersSeq || 0) + 1;
+			if (window.loadUsersAbortController) {
+				try { window.loadUsersAbortController.abort(); } catch (_) {}
+				window.loadUsersAbortController = null;
+			}
+			window.loadUsersInFlightPromise = null;
+			window.loadUsersInFlightStartedAt = 0;
+		}
 		function upsertLocalUserAndRender(newUser) {
 			if (!newUser || !newUser.username) return;
+			cancelInFlightUsersLoad();
+			window._zeusSuspendSilentPollUntil = Date.now() + 2500;
 			const list = Array.isArray(window.allUsers) ? [...window.allUsers] : [];
 			const idx = list.findIndex(u => u && u.username === newUser.username);
 			const normalized = {
@@ -11492,6 +12215,8 @@ async function executeRocketCreate() {
 				used_req: 0,
 				...newUser
 			};
+			window._zeusPendingDeletedUsers.delete(newUser.username);
+			window._zeusPendingCreatedUsers.set(newUser.username, { user: normalized, expiresAt: Date.now() + 8000 });
 			if (idx >= 0) {
 				list[idx] = normalized;
 			} else {
@@ -11503,7 +12228,8 @@ async function executeRocketCreate() {
 			if (totalEl) totalEl.innerText = list.length;
 			if (typeof filterAndRenderUsers === 'function') filterAndRenderUsers();
 		}
-		async function syncUsersWithRetry(expectedUsername = null) {
+		async function syncUsersWithRetry(expectedUsername = null, delayMs = 0) {
+			if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
 			const ok = await loadUsers(true, true);
 			const hasUser = !expectedUsername || (Array.isArray(window.allUsers) && window.allUsers.some(u => u && u.username === expectedUsername));
 			if (!ok || !hasUser) {
@@ -11518,6 +12244,7 @@ async function executeRocketCreate() {
 		}
 		async function loadUsers(silent = false, force = false) {
 			if (force) window.isDraggingRow = false;
+			if (!force && silent && Date.now() < (window._zeusSuspendSilentPollUntil || 0)) return false;
 			if (!force && window.isDraggingRow) return false; 
 			if (!force && silent && window.loadUsersExplicitInFlight) return false;
 			if (!force && window.loadUsersAbortController && window.loadUsersInFlightPromise) {
@@ -11587,9 +12314,30 @@ async function executeRocketCreate() {
 					if (mobileSelectAllBox) mobileSelectAllBox.classList.add('hidden');
 					return;
 				}
-				const users = data.users || [];
+				let users = Array.isArray(data.users) ? [...data.users] : [];
 				window.smoothCache = window.smoothCache || {};
 				const nowMs = Date.now();
+				if (window._zeusPendingDeletedUsers instanceof Map && window._zeusPendingDeletedUsers.size > 0) {
+					const serverNamesAfterDel = new Set(users.map(u => u && u.username).filter(Boolean));
+					for (const [delName, exp] of window._zeusPendingDeletedUsers.entries()) {
+						if (nowMs >= exp || !serverNamesAfterDel.has(delName)) {
+							window._zeusPendingDeletedUsers.delete(delName);
+						}
+					}
+					if (window._zeusPendingDeletedUsers.size > 0) {
+						users = users.filter(u => u && !window._zeusPendingDeletedUsers.has(u.username));
+					}
+				}
+				if (window._zeusPendingCreatedUsers instanceof Map && window._zeusPendingCreatedUsers.size > 0) {
+					const serverNames = new Set(users.map(u => u && u.username).filter(Boolean));
+					for (const [pendingName, entry] of window._zeusPendingCreatedUsers.entries()) {
+						if (!entry || nowMs >= entry.expiresAt || serverNames.has(pendingName)) {
+							window._zeusPendingCreatedUsers.delete(pendingName);
+						} else if (entry.user) {
+							users.unshift(entry.user);
+						}
+					}
+				}
 				users.forEach(u => {
 					let cache = window.smoothCache[u.username];
 					if (!cache) {
@@ -11617,7 +12365,9 @@ async function executeRocketCreate() {
 				const tgHeaderDot = document.getElementById('tg-header-online-dot');
 				if (tgHeaderDot) {
 					if (isTgOnlineSmooth) {
+						const wasHidden = tgHeaderDot.classList.contains('hidden');
 						tgHeaderDot.classList.remove('hidden');
+						if (wasHidden && typeof window.zeusReveal === 'function') window.zeusReveal(tgHeaderDot);
 					} else { tgHeaderDot.classList.add('hidden'); }
 				}
 				const totalGbUsage = deletedGb + users.reduce((sum, u) => sum + (u.lifetime_used_gb || u.used_gb || 0), 0);
@@ -11639,7 +12389,11 @@ async function executeRocketCreate() {
 					if (reqCard) {
 						reqCard.className = "bg-red-50 dark:bg-red-950/20 border border-red-500 rounded-md p-2.5 shadow-[0_0_15px_rgba(239,68,68,0.4)] flex flex-col justify-center gap-1 hover:shadow-md transition duration-300 relative overflow-hidden group min-h-[64px] animate-pulse";
 					}
-					if (warningBtn) { warningBtn.classList.remove('hidden'); }
+					if (warningBtn) {
+						const wasHidden = warningBtn.classList.contains('hidden');
+						warningBtn.classList.remove('hidden');
+						if (wasHidden && typeof window.zeusReveal === 'function') window.zeusReveal(warningBtn);
+					}
 					if (!window.hasShownUsageWarning) { openUsageWarning(); window.hasShownUsageWarning = true; }
 				} else {
 					if (reqCard) {
@@ -11774,10 +12528,24 @@ async function executeRocketCreate() {
 							'<span>برای ایجاد سریع استفاده کنید.</span>';
 					}
 			} else {
+				const wasTableHidden = tableContainer.classList.contains('hidden');
+				const reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+				const prevTops = new Map();
+				if (!isInitialRender && !reduced && !wasTableHidden && users.length <= 60) {
+					tbody.querySelectorAll('tr[data-username]').forEach(tr => {
+						const uname = tr.getAttribute('data-username');
+						if (uname) prevTops.set(uname, tr.getBoundingClientRect().top);
+					});
+				}
 				loadingState.classList.add('hidden');
 				emptyState.classList.add('hidden');
 				tableContainer.classList.remove('hidden');
-				if (mobileSelectAllBox) mobileSelectAllBox.classList.remove('hidden');
+				if (wasTableHidden && typeof window.zeusReveal === 'function') window.zeusReveal(tableContainer);
+				if (mobileSelectAllBox) {
+					const wasMobileSelHidden = mobileSelectAllBox.classList.contains('hidden');
+					mobileSelectAllBox.classList.remove('hidden');
+					if (wasMobileSelHidden && typeof window.zeusReveal === 'function') window.zeusReveal(mobileSelectAllBox);
+				}
 				let proxyFlagCache = {};
 				try { proxyFlagCache = JSON.parse(localStorage.getItem('proxy_flag_cache_v2') || '{}'); } catch(e) {}
 				tbody.innerHTML = users.map(user => {
@@ -12074,7 +12842,10 @@ async function executeRocketCreate() {
 					const enableTrojan = userConnType.includes('trojan');
 					const enableSS = userConnType.includes('shadowsocks');
 					const protoCount = (enableVless ? 1 : 0) + (enableTrojan ? 1 : 0) + (enableSS ? 1 : 0);
-					let totalConfigs = 3 + (numProxies * numIps * numPorts * (protoCount || 1) * numEch);
+					const userDialList = user.dial_mode ? window.parseDialModeList(user.dial_mode) : [];
+					const userIpsList = user.ips ? user.ips.split('\\n').map(function(ip) { return ip.trim(); }).filter(Boolean) : [];
+					let effectiveIpCount = userDialList.length > 0 ? window.countEffectiveIpDialPairs(userIpsList, userDialList) : (numIps);
+					let totalConfigs = 3 + (numProxies * effectiveIpCount * numPorts * (protoCount || 1) * numEch);
 					let configColorClass = 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border border-green-200 dark:border-green-800';
 					if (totalConfigs > 100) configColorClass = 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border border-red-200 dark:border-red-800';
 					else if (totalConfigs > 80) configColorClass = 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400 border border-orange-200 dark:border-orange-800';
@@ -12251,21 +13022,92 @@ async function executeRocketCreate() {
 				window._zeusUsersRenderedOnce = true;
 				window._zeusLastVisibleCount = users.length;
 				window._zeusKnownUsers = new Set(users.map(u => u && u.username).filter(Boolean));
-				if (!isInitialRender && prevKnownUsers) {
+				if (isInitialRender) {
 					try {
-						const addedRows = [];
-						const newRows = tbody.querySelectorAll('tr[data-username]');
-						for (let i = 0; i < newRows.length && addedRows.length < 3; i++) {
-							const uname = newRows[i].getAttribute('data-username');
-							if (uname && !prevKnownUsers.has(uname)) {
-								newRows[i].classList.add('zeus-row-enter');
-								addedRows.push(newRows[i]);
+						const reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+						if (!reduced) {
+							const initRows = tbody.querySelectorAll('tr[data-username]');
+							const staggerCount = Math.min(initRows.length, 8);
+							const staged = [];
+							for (let i = 0; i < staggerCount; i++) {
+								initRows[i].style.animationDelay = (i * 42) + 'ms';
+								initRows[i].classList.add('zeus-row-stagger');
+								staged.push(initRows[i]);
+							}
+							if (staged.length > 0) {
+								setTimeout(() => {
+									staged.forEach(r => {
+										r.classList.remove('zeus-row-stagger');
+										r.style.animationDelay = '';
+									});
+								}, 700);
 							}
 						}
-						if (addedRows.length > 0) {
-							setTimeout(() => {
-								addedRows.forEach(r => r.classList.remove('zeus-row-enter'));
-							}, 260);
+					} catch (_) {}
+				} else if (prevKnownUsers) {
+					try {
+						const reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+						if (!reduced) {
+							if (window._zeusRowFlipTimer) {
+								clearTimeout(window._zeusRowFlipTimer);
+								window._zeusRowFlipTimer = null;
+							}
+							const newRows = tbody.querySelectorAll('tr[data-username]');
+							const addedRows = [];
+							const movedRows = [];
+							for (let i = 0; i < newRows.length; i++) {
+								const row = newRows[i];
+								const uname = row.getAttribute('data-username');
+								if (!uname) continue;
+								if (!prevKnownUsers.has(uname)) {
+									if (addedRows.length < 5) {
+										row.style.transition = 'none';
+										row.style.opacity = '0';
+										row.style.transform = 'translate3d(0, -14px, 0) scale(0.985)';
+										addedRows.push(row);
+									}
+								} else if (prevTops.has(uname) && movedRows.length < 25) {
+									const dy = prevTops.get(uname) - row.getBoundingClientRect().top;
+									if (Math.abs(dy) >= 2) {
+										row.style.transition = 'none';
+										row.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
+										movedRows.push(row);
+									}
+								}
+							}
+							if (addedRows.length > 0 || movedRows.length > 0) {
+								requestAnimationFrame(() => {
+									requestAnimationFrame(() => {
+										movedRows.forEach(r => {
+											r.style.transition = '';
+											r.classList.add('zeus-row-flip');
+											r.style.transform = 'translate3d(0, 0, 0)';
+										});
+										addedRows.forEach(r => {
+											r.style.transition = '';
+											r.classList.add('zeus-row-flip');
+											r.style.transitionDelay = movedRows.length > 0 ? '55ms' : '0ms';
+											r.style.opacity = '1';
+											r.style.transform = 'translate3d(0, 0, 0) scale(1)';
+										});
+										window._zeusRowFlipTimer = setTimeout(() => {
+											window._zeusRowFlipTimer = null;
+											movedRows.forEach(r => {
+												r.classList.remove('zeus-row-flip');
+												r.style.transition = '';
+												r.style.transform = '';
+											});
+											addedRows.forEach(r => {
+												r.classList.remove('zeus-row-flip');
+												r.style.transition = '';
+												r.style.transitionDelay = '';
+												r.style.opacity = '';
+												r.style.transform = '';
+											});
+										}, 480);
+									});
+								});
+							}
 						}
 					} catch (_) {}
 				}
@@ -12544,9 +13386,10 @@ async function executeRocketCreate() {
 			const cipher_suites = (isAdvancedSettingsOn && document.getElementById('input-cipher-suites')) ? document.getElementById('input-cipher-suites').value.trim() : "";
 			const tls_mask = (isAdvancedSettingsOn && document.getElementById('input-tls-mask')) ? document.getElementById('input-tls-mask').value.trim() : "";
 			const isDialModeOn = document.getElementById('input-dialmode-settings-toggle') ? document.getElementById('input-dialmode-settings-toggle').checked : false;
-			const dial_mode = (isDialModeOn && document.getElementById('input-dial-mode')) ? document.getElementById('input-dial-mode').value.trim() : "";
+			const dialModeVals = isDialModeOn && typeof window.getDialModeValues === 'function' ? window.getDialModeValues(false) : [];
+			const dial_mode = isDialModeOn ? dialModeVals.join('\\n') : "";
 			if (isDialModeOn && !dial_mode) {
-				alert('⚠️ وقتی تنظیمات dialMode روشن است، مقدار dialMode نمی‌تواند خالی باشد!');
+				alert('⚠️ وقتی تنظیمات dialMode روشن است، حداقل یک مقدار dialMode باید انتخاب یا وارد شود!');
 				updateSubmitBtnState(isEditMode ? 'ذخیره تغییرات' : 'ایجاد کاربر', false);
 				return;
 			}
@@ -12557,7 +13400,7 @@ async function executeRocketCreate() {
 			const isAutoReset = document.getElementById('input-auto-reset-toggle').checked;
 			const auto_reset_vol_days = isAutoReset ? parseInt(document.getElementById('input-auto-reset-vol').value) || 0 : 0;
 			const auto_reset_req_days = isAutoReset ? parseInt(document.getElementById('input-auto-reset-req').value) || 0 : 0;
-			const auto_rotate_ip = document.getElementById('input-auto-rotate-ip-toggle') ? (document.getElementById('input-auto-rotate-ip-toggle').checked ? 1 : 0) : 0;
+			const auto_rotate_ip = (!isDialModeOn && document.getElementById('input-auto-rotate-ip-toggle')) ? (document.getElementById('input-auto-rotate-ip-toggle').checked ? 1 : 0) : 0;
 			const rotate_time = 0;
 			const ip_operator = document.getElementById('hidden-ip-operator').value || 'all';
 			const ip_count = parseInt(document.getElementById('hidden-ip-count').value) || 20;
@@ -12633,7 +13476,11 @@ async function executeRocketCreate() {
 			if (numProxies === 0) numProxies = 1;
 			let numEch = ech ? ech.split(',').filter(x => x.trim().length > 0).length : 1;
 			if (numEch === 0) numEch = 1;
-			let totalConfigs = 3 + (numProxies * numIps * numPorts * numProto * numEch);
+			const ipsArr = ips ? ips.split('\\n').map(p => p.trim()).filter(p => p.length > 0) : [];
+			let effectiveIpCountSubmit = isDialModeOn && typeof window.countEffectiveIpDialPairs === 'function'
+				? window.countEffectiveIpDialPairs(ipsArr, dialModeVals)
+				: numIps;
+			let totalConfigs = 3 + (numProxies * effectiveIpCountSubmit * numPorts * numProto * numEch);
 			try {
 				const response = await fetch(url, {
 					method: method,
@@ -12662,7 +13509,8 @@ async function executeRocketCreate() {
 					const createData = await response.json().catch(() => ({}));
 					toggleModal(false);
 					if (totalConfigs > 60) { setTimeout(() => openConfigCountWarning(), 300); }
-					if (!isEditMode && createData && createData.user && typeof upsertLocalUserAndRender === 'function') {
+					const renderedLocally = Boolean(!isEditMode && createData && createData.user && typeof upsertLocalUserAndRender === 'function');
+					if (renderedLocally) {
 						upsertLocalUserAndRender(createData.user);
 					}
 					setTimeout(() => {
@@ -12671,7 +13519,7 @@ async function executeRocketCreate() {
 						} else {
 							loadUsers(true, true);
 						}
-					}, 120);
+					}, renderedLocally ? 540 : 120);
 				} else { const errData = await response.json(); alert('خطا: ' + (errData.error || 'عملیات ناموفق بود')); }
 			} catch (err) {
 				alert('خطا در برقراری ارتباط با سرور');
@@ -12747,17 +13595,19 @@ window.renderProxyFieldsUI = function(enterIdx = -1, flipFromTops = null) {
 		});
 		if (moved.length > 0) {
 			requestAnimationFrame(() => {
-				moved.forEach(row => {
-					row.classList.add('zeus-row-flip');
-					row.style.transform = 'translate3d(0, 0, 0)';
-				});
-				setTimeout(() => {
+				requestAnimationFrame(() => {
 					moved.forEach(row => {
-						row.classList.remove('zeus-row-flip');
-						row.style.transition = '';
-						row.style.transform = '';
+						row.classList.add('zeus-row-flip');
+						row.style.transform = 'translate3d(0, 0, 0)';
 					});
-				}, 400);
+					setTimeout(() => {
+						moved.forEach(row => {
+							row.classList.remove('zeus-row-flip');
+							row.style.transition = '';
+							row.style.transform = '';
+						});
+					}, 400);
+				});
 			});
 		}
 	}
@@ -13044,7 +13894,14 @@ function downloadZeusSource() {
 				const item = data[el.getAttribute('data-app-id')];
 				if (item && item.url) {
 					el.href = item.url;
-					if (item.tag) el.title = item.tag;
+					if (item.tag) {
+						el.title = item.tag;
+						const verEl = el.querySelector('[data-app-ver]');
+						if (verEl) {
+							verEl.textContent = item.tag;
+							verEl.classList.remove('hidden');
+						}
+					}
 				}
 			});
 		}
@@ -13055,7 +13912,7 @@ function downloadZeusSource() {
 				const cached = localStorage.getItem('zeus_app_releases_v2');
 				if (cached) {
 					const parsed = JSON.parse(cached);
-					if (parsed && parsed.data && (Date.now() - parsed.ts < 7200000)) {
+					if (parsed && parsed.data && parsed.data['android-arasclient'] && (Date.now() - parsed.ts < 7200000)) {
 						applyPattNgReleases(parsed.data);
 						return;
 					}
@@ -13176,7 +14033,9 @@ function downloadZeusSource() {
 				const trimmed = html.trim();
 				if (trimmed.length > 0 && !trimmed.startsWith('<!DOCTYPE') && !trimmed.toLowerCase().includes('<title>404')) {
 					content.innerHTML = trimmed;
+					const wasBannerHidden = banner.classList.contains('hidden');
 					banner.classList.remove('hidden');
+					if (wasBannerHidden && typeof window.zeusReveal === 'function') window.zeusReveal(banner);
 					return;
 				}
 			}
@@ -13387,9 +14246,8 @@ function editUser(encodedUsername) {
 	const advSettingsToggle = document.getElementById('input-advanced-settings-toggle');
 	if (advSettingsToggle) advSettingsToggle.checked = hasAdvSettings;
 	if (typeof window.toggleAdvancedSettingsInputs === 'function') window.toggleAdvancedSettingsInputs(hasAdvSettings);
-	const dialInput = document.getElementById('input-dial-mode');
-	if (dialInput) dialInput.value = (user.dial_mode && user.dial_mode.trim() !== '') ? user.dial_mode : DEFAULT_DIAL_MODE;
-	const hasDialMode = Boolean(user.dial_mode && user.dial_mode.trim() !== '');
+	const hasDialMode = Boolean(user.dial_mode && window.parseDialModeList(user.dial_mode).length > 0);
+	if (typeof window.setDialModeFieldsFromRaw === 'function') window.setDialModeFieldsFromRaw(hasDialMode ? user.dial_mode : DEFAULT_DIAL_MODE);
 	const dialModeToggle = document.getElementById('input-dialmode-settings-toggle');
 	if (dialModeToggle) dialModeToggle.checked = hasDialMode;
 	if (typeof window.toggleDialModeSettingsInputs === 'function') window.toggleDialModeSettingsInputs(hasDialMode, true);
@@ -13468,6 +14326,16 @@ function editUser(encodedUsername) {
 					if (response.ok) {
 						alert('کاربر با موفقیت حذف شد.');
 						window.selectedUsernames.delete(username);
+						cancelInFlightUsersLoad();
+						window._zeusSuspendSilentPollUntil = Date.now() + 2000;
+						if (window._zeusPendingCreatedUsers instanceof Map) window._zeusPendingCreatedUsers.delete(username);
+						if (window._zeusPendingDeletedUsers instanceof Map) window._zeusPendingDeletedUsers.set(username, Date.now() + 8000);
+						const rowEl = document.querySelector('#users-tbody tr[data-username="' + (window.CSS && CSS.escape ? CSS.escape(username) : username.replace(/"/g, '\\\\"')) + '"]');
+						const reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+						if (rowEl && !reduced) {
+							rowEl.classList.add('zeus-row-leaving');
+							await new Promise(r => setTimeout(r, 200));
+						}
 						if (Array.isArray(window.allUsers)) {
 							window.allUsers = window.allUsers.filter(u => u && u.username !== username);
 							if (typeof filterAndRenderUsers === 'function') filterAndRenderUsers();
@@ -14365,7 +15233,15 @@ function toggleIpSelectorModal(show) {
 	setModalState('ip-selector-modal', show);
 }
 function toggleIpScannerModal(show) { setModalState('ip-scanner-modal', show); }
-function openIpScannerModal() { toggleIpScannerModal(true); }
+function openIpScannerModal() {
+	if (typeof window.isDialModeActive === 'function' && window.isDialModeActive()) {
+		const dialVals = window.getDialModeValues(false);
+		window.updateDialModeIpWarning(true, dialVals);
+		if (typeof window.zeusPulseClass === 'function') window.zeusPulseClass(document.getElementById('ip-scanner-dialmode-warning'), 'zeus-nudge', 380);
+		if (typeof showToast === 'function') showToast('⚠️ ' + window.getDialModeWarningMessage(dialVals));
+	}
+	toggleIpScannerModal(true);
+}
 function copyScannerCode(text, btn) {
 	navigator.clipboard.writeText(text).then(() => {
 		const originalHtml = btn.innerHTML;
@@ -14382,8 +15258,19 @@ function copyScannerCode(text, btn) {
 }
 async function openIpSelectorModal() {
 	const reqSeq = ++window.ipSelectorSeq;
+	if (typeof window.isDialModeActive === 'function' && window.isDialModeActive()) {
+		const dialVals = window.getDialModeValues(false);
+		window.updateDialModeIpWarning(true, dialVals);
+		if (typeof window.zeusPulseClass === 'function') window.zeusPulseClass(document.getElementById('ip-selector-dialmode-warning'), 'zeus-nudge', 380);
+		if (typeof showToast === 'function') showToast('⚠️ ' + window.getDialModeWarningMessage(dialVals));
+	}
 	toggleIpSelectorModal(true);
-	document.getElementById('ip-loading-state').classList.remove('hidden');
+	const ipLoadingState = document.getElementById('ip-loading-state');
+	if (ipLoadingState) {
+		const wasIpLoadingHidden = ipLoadingState.classList.contains('hidden');
+		ipLoadingState.classList.remove('hidden');
+		if (wasIpLoadingHidden && typeof window.zeusReveal === 'function') window.zeusReveal(ipLoadingState);
+	}
 	document.getElementById('ip-selection-form').classList.add('hidden');
 	const ok = await fetchIpsList();
 	if (!ok || reqSeq !== window.ipSelectorSeq) return;
@@ -14408,7 +15295,9 @@ async function openIpSelectorModal() {
     }
 	document.getElementById('ip-count-input').value = document.getElementById('hidden-ip-count').value || 15;
 	document.getElementById('ip-loading-state').classList.add('hidden');
-	document.getElementById('ip-selection-form').classList.remove('hidden');
+	const ipForm = document.getElementById('ip-selection-form');
+	ipForm.classList.remove('hidden');
+	if (typeof window.zeusReveal === 'function') window.zeusReveal(ipForm);
 }
 function applySelectedIps() {
 	const operator = document.getElementById('ip-operator-select').value;
@@ -14442,6 +15331,12 @@ if (selectedTypes.length === 0) { alert('حداقل یک نوع آدرس را ا
     let selectedItems = [];
 for (let i = 0; i < active.length; i++) { if (demands[i] > 0) selectedItems.push(...pickRandom(active[i], demands[i])); }
 if (selectedItems.length === 0) { alert('موردی در مخزن انتخاب شده یافت نشد!'); return; }
+    if (typeof window.isDialModeActive === 'function' && window.isDialModeActive()) {
+        const dialVals = window.getDialModeValues(false);
+        if (!confirm('⚠️ ' + window.getDialModeWarningMessage(dialVals) + '\\n\\nآیا مطمئن هستید که می‌خواهید آی‌پی‌های انتخاب‌شده از مخزن جایگزین شوند؟')) {
+            return;
+        }
+    }
     document.getElementById('input-ips').value = selectedItems.join('\\n');
     document.getElementById('hidden-ip-operator').value = operator + '|' + selectedTypes.join('+');
     document.getElementById('hidden-ip-count').value = count;
@@ -14524,6 +15419,7 @@ if (selectedItems.length === 0) { alert('موردی در مخزن انتخاب �
 							modal.classList.replace('opacity-0', 'opacity-100');
 							modal.classList.replace('pointer-events-none', 'pointer-events-auto');
 							card.classList.replace('scale-95', 'scale-100');
+							card.classList.replace('opacity-0', 'opacity-100');
 							syncBodyModalScrollLock();
 						}
 					};
@@ -14684,7 +15580,11 @@ function resetProxySelectorUI() {
 		loadingState.classList.add('hidden');
 		loadingState.innerText = 'در حال اسکن...';
 	}
-	if (formState) formState.classList.remove('hidden');
+	if (formState) {
+		const wasFormHidden = formState.classList.contains('hidden');
+		formState.classList.remove('hidden');
+		if (wasFormHidden && typeof window.zeusReveal === 'function') window.zeusReveal(formState);
+	}
 	if (fetchBtn) fetchBtn.disabled = false;
 }
 function abortProxySelectorScan() {
@@ -14855,8 +15755,10 @@ async function fetchAndLoadProxy() {
 	const formState = document.getElementById('proxy-selection-form');
 	const fetchBtn = document.getElementById('proxy-fetch-btn');
 	if (loadingState) {
+		const wasLoadingHidden = loadingState.classList.contains('hidden');
 		loadingState.classList.remove('hidden');
 		loadingState.innerText = 'در حال دریافت لیست پـروکـسـی‌ها...';
+		if (wasLoadingHidden && typeof window.zeusReveal === 'function') window.zeusReveal(loadingState);
 	}
 	if (formState) formState.classList.add('hidden');
 	if (fetchBtn) fetchBtn.disabled = true;
@@ -14994,7 +15896,10 @@ async function fetchAndLoadProxy() {
 		if (window.proxyScanAbortController === scanController) { window.proxyScanAbortController = null; }
 		if (scanSession === window.proxySelectorSessionId) {
 			if (loadingState) loadingState.classList.add('hidden');
-			if (formState) formState.classList.remove('hidden');
+			if (formState) {
+				formState.classList.remove('hidden');
+				if (typeof window.zeusReveal === 'function') window.zeusReveal(formState);
+			}
 			if (fetchBtn) fetchBtn.disabled = false;
 		}
 	}
