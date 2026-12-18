@@ -1,3 +1,1 @@
-http://NYx:NYx@74.208.171.68:33742
-http://NYx:NYx@74.208.171.68:20226
 socks5://bwkwptlw:qmdc54GZtQTyX1OQ@18.118.217.55:1080
