@@ -1,18 +1,51 @@
 [
   {
+    "name": "AE.txt"
+  },
+  {
+    "name": "BE.txt"
+  },
+  {
     "name": "CA.txt"
   },
   {
     "name": "DE.txt"
   },
   {
+    "name": "FI.txt"
+  },
+  {
+    "name": "FR.txt"
+  },
+  {
+    "name": "GB.txt"
+  },
+  {
     "name": "GL.txt"
+  },
+  {
+    "name": "MX.txt"
+  },
+  {
+    "name": "NL.txt"
+  },
+  {
+    "name": "PL.txt"
   },
   {
     "name": "PR.txt"
   },
   {
+    "name": "QA.txt"
+  },
+  {
     "name": "RO.txt"
+  },
+  {
+    "name": "SE.txt"
+  },
+  {
+    "name": "TR.txt"
   },
   {
     "name": "US.txt"

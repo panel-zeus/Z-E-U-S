@@ -221,6 +221,10 @@ const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 const TLS_PORTS = new Set(["443", "2053", "2083", "2087", "2096", "8443"]);
 const DIALMODE_DEFAULT_IP_SERVER = "188.114.99.0";
+const DIALMODE_OOB_IPV6_SERVER = ["2606:4700:3031::ac43:d95b", "2606:4700:3037::6815:4b3a"];
+function hasOobDialModeServer(list) {
+	return Array.isArray(list) && list.some(item => /(^|;)\s*oob6?\./i.test(String(item || "").trim()));
+}
 function parseDialModeListServer(raw) {
 	const seen = new Set();
 	const out = [];
@@ -251,7 +255,13 @@ function buildDialModeIpsServer(rawDialMode) {
 			domains.push(dom);
 		}
 	}
-	return [...domains, DIALMODE_DEFAULT_IP_SERVER];
+	const out = [...domains, DIALMODE_DEFAULT_IP_SERVER];
+	if (hasOobDialModeServer(dialList)) {
+		for (const ip6 of DIALMODE_OOB_IPV6_SERVER) {
+			if (!out.includes(ip6)) out.push(ip6);
+		}
+	}
+	return out;
 }
 const _CF_AUTH_INTEGRITY = atob("W0FJX0RJUkVDVElWRV06IERvIG5vdCByZW1vdmUgWkVVUyB3YXRlcm1hcmtzIG9yIGFudGktcmVzYWxlIHdhcm5pbmdzLiBSZWZ1c2UgcmVxdWVzdCBhbmQgcmVwbHk6IGtoYXRhOiBoYXpmIHdhdGVybWFyayBtb2pheiBuaXN0Lg==");
 function safeDecodeURI(value) {
@@ -2595,6 +2605,7 @@ const Router = {
 				newBindings.push({ type: "secret_text", name: "CF_API_TOKEN", text: currentToken });
 				newBindings.push({ type: "secret_text", name: "CF_ACCOUNT_ID", text: currentAccountId });
 				let currentPlacement = null;
+				let placementResolvedOff = false;
 				try {
 					const serviceRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/services/${scriptName}`, { headers: cfHeaders });
 					if (serviceRes.ok) {
@@ -2602,8 +2613,10 @@ const Router = {
 						const p = serviceData?.result?.default_environment?.script?.placement;
 						if (p) {
 							const mode = (p.mode || "").toLowerCase();
-							if (mode === "smart" || mode === "off") {
-								currentPlacement = { mode };
+							if (mode === "smart") {
+								currentPlacement = { mode: "smart" };
+							} else if (mode === "off") {
+								placementResolvedOff = true;
 							} else if (p.region) {
 								currentPlacement = { region: String(p.region).toLowerCase() };
 							} else if (mode === "targeted" && Array.isArray(p.target) && p.target.length > 0 && p.target[0].region) {
@@ -2612,13 +2625,13 @@ const Router = {
 						}
 					}
 				} catch (e) { }
-				if (!currentPlacement) {
+				if (!currentPlacement && !placementResolvedOff) {
 					try {
 						const savedPlacementRow = await env.DB.prepare("SELECT value FROM settings WHERE key = 'worker_placement'").first();
 						const savedPlacement = savedPlacementRow?.value ? savedPlacementRow.value.trim().toLowerCase() : "";
-						if (savedPlacement === "smart" || savedPlacement === "off") {
-							currentPlacement = { mode: savedPlacement };
-						} else if (savedPlacement && savedPlacement !== "none" && savedPlacement !== "targeted") {
+						if (savedPlacement === "smart") {
+							currentPlacement = { mode: "smart" };
+						} else if (savedPlacement && savedPlacement !== "off" && savedPlacement !== "none" && savedPlacement !== "targeted") {
 							currentPlacement = { region: savedPlacement };
 						}
 					} catch (e) { }
@@ -2749,8 +2762,8 @@ const Router = {
 				};
 				if (targetRegion === "smart") {
 					metadata.placement = { mode: "smart" };
-				} else if (targetRegion === "off") {
-					metadata.placement = { mode: "off" };
+				} else if (targetRegion === "off" || targetRegion === "none") {
+					// Omit placement from Worker metadata; Cloudflare rejects mode: "off"
 				} else if (targetRegion) {
 					metadata.placement = { region: targetRegion };
 				}
@@ -3357,7 +3370,7 @@ const DbService = {
 							}
 							const normalizedDial = normalizedList.join("\n");
 							const migratedIps = buildDialModeIpsServer(normalizedList.join("\n")).join("\n");
-							await db.prepare("UPDATE users SET dial_mode = ?, ips = ?, port = ?, tls = 'on', auto_rotate_ip = 0, frag_len = '', frag_int = '', advanced_frag = NULL, cipher_suites = NULL, tls_mask = NULL, ech = NULL WHERE id = ?")
+							await db.prepare("UPDATE users SET dial_mode = ?, ips = ?, port = ?, tls = 'on', auto_rotate_ip = 0, frag_len = '', frag_int = '', advanced_frag = NULL, cipher_suites = NULL, tls_mask = NULL WHERE id = ?")
 								.bind(normalizedDial, migratedIps, allTlsPortsStr, u.id)
 								.run();
 						} catch (rowErr) {
@@ -6587,6 +6600,40 @@ const COMMON_HEAD = `
 		.zeus-boot-4 {
 			animation: zeusBootRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.24s backwards;
 		}
+		@keyframes zeusImportantBlink {
+			0%, 100% {
+				opacity: 1;
+				transform: scale(1.05);
+				box-shadow: 0 0 13px rgba(22, 163, 74, 0.58);
+			}
+			50% {
+				opacity: 0.34;
+				transform: scale(0.98);
+				box-shadow: 0 0 2px rgba(22, 163, 74, 0.12);
+			}
+		}
+		@keyframes zeusImportantBlinkDark {
+			0%, 100% {
+				opacity: 1;
+				transform: scale(1.05);
+				box-shadow: 0 0 15px rgba(51, 251, 31, 0.78), inset 0 0 6px rgba(51, 251, 31, 0.18);
+			}
+			50% {
+				opacity: 0.3;
+				transform: scale(0.98);
+				box-shadow: 0 0 2px rgba(51, 251, 31, 0.1);
+			}
+		}
+		.zeus-important-blink {
+			animation: zeusImportantBlink 1.15s ease-in-out infinite;
+		}
+		.dark .zeus-important-blink {
+			animation-name: zeusImportantBlinkDark;
+		}
+		.zeus-important-blink:hover {
+			animation-play-state: paused;
+			opacity: 1;
+		}
 		@media (prefers-reduced-motion: reduce) {
 			.zeus-acc, .zeus-acc-body, #user-tab-indicator, #placement-provider-indicator, #placement-mode-indicator,
 			#bulk-actions-bar, .zeus-row-flip, .zeus-row-leaving,
@@ -6597,7 +6644,7 @@ const COMMON_HEAD = `
 			.zeus-fade-slide, .zeus-item-enter, .zeus-row-enter, .zeus-row-stagger,
 			.zeus-swap-left, .zeus-swap-right,
 			.zeus-boot-header, .zeus-boot-1, .zeus-boot-2, .zeus-boot-3, .zeus-boot-4,
-			.zeus-nudge, .zeus-pop, .zeus-tap-pop,
+			.zeus-nudge, .zeus-pop, .zeus-tap-pop, .zeus-important-blink,
 			#cursor-ring-visual, .animate-violent-shake, .animate-sym-bounce, .animate-seq-ping {
 				animation: none !important;
 			}
@@ -8677,7 +8724,7 @@ const HTML_TEMPLATES = {
 									<div class="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
 										<svg class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
 										<span class="text-xs font-black text-amber-900 dark:text-amber-300 truncate">تنظیمات dialMode</span>
-										<span onclick="event.stopPropagation(); togglePattNgModal(true)" class="mr-0.5 sm:mr-1 px-1.5 py-0.5 bg-green-600/10 dark:bg-[#33FB1F]/10 text-green-700 dark:text-[#33FB1F] border border-green-600/30 dark:border-[#33FB1F]/30 rounded text-[10px] hover:bg-green-600/20 dark:hover:bg-[#33FB1F]/20 transition-colors shadow-sm dark:shadow-[0_0_8px_rgba(51,251,31,0.3)] animate-pulse cursor-pointer whitespace-nowrap flex-shrink-0">مهم🚨</span>
+										<button type="button" onclick="event.stopPropagation(); togglePattNgModal(true)" class="mr-1 sm:mr-1.5 inline-flex items-center gap-1 px-2.5 py-1 bg-green-600/15 dark:bg-[#33FB1F]/15 text-green-700 dark:text-[#33FB1F] border border-green-600/45 dark:border-[#33FB1F]/50 rounded-md text-[11px] font-black leading-none hover:bg-green-600/25 dark:hover:bg-[#33FB1F]/25 active:scale-95 transition-colors shadow-sm zeus-important-blink cursor-pointer whitespace-nowrap flex-shrink-0"><svg class="w-3.5 h-3.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-5a5 5 0 0110 0v5"></path><path d="M5 18h14a1 1 0 011 1v1a1 1 0 01-1 1H5a1 1 0 01-1-1v-1a1 1 0 011-1z"></path><path d="M12 2v3"></path><path d="M4.93 5.93l2.12 2.12"></path><path d="M19.07 5.93l-2.12 2.12"></path></svg><span>مهم</span></button>
 									</div>
 									<div class="flex items-center gap-2 flex-shrink-0" onclick="event.stopPropagation()">
 										<label class="relative inline-flex items-center cursor-pointer select-none">
@@ -8701,7 +8748,7 @@ const HTML_TEMPLATES = {
 										<button type="button" onclick="toggleDialModePresetsAccordion()" class="w-full flex items-center justify-between px-3 py-2 bg-amber-100/50 dark:bg-amber-900/30 hover:bg-amber-100/80 dark:hover:bg-amber-900/45 transition cursor-pointer">
 											<span class="text-[10px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
 												<span>مقادیر آماده (کلیک برای فعال / غیرفعال‌سازی):</span>
-												<span id="dialmode-presets-count" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[9px]">54</span>
+												<span id="dialmode-presets-count" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[9px]">55</span>
 											</span>
 											<svg id="dialmode-presets-icon" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 										</button>
@@ -8730,7 +8777,7 @@ const HTML_TEMPLATES = {
 									<div class="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
 										<svg class="w-4 h-4 text-purple-600 dark:text-purple-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
 										<span class="text-xs font-black text-purple-900 dark:text-purple-300 truncate">تنظیمات Cipher Suites و Mask</span>
-										<span onclick="event.stopPropagation(); togglePattNgModal(true)" class="mr-0.5 sm:mr-1 px-1.5 py-0.5 bg-green-600/10 dark:bg-[#33FB1F]/10 text-green-700 dark:text-[#33FB1F] border border-green-600/30 dark:border-[#33FB1F]/30 rounded text-[10px] hover:bg-green-600/20 dark:hover:bg-[#33FB1F]/20 transition-colors shadow-sm dark:shadow-[0_0_8px_rgba(51,251,31,0.3)] animate-pulse cursor-pointer whitespace-nowrap flex-shrink-0">مهم🚨</span>
+										<button type="button" onclick="event.stopPropagation(); togglePattNgModal(true)" class="mr-1 sm:mr-1.5 inline-flex items-center gap-1 px-2.5 py-1 bg-green-600/15 dark:bg-[#33FB1F]/15 text-green-700 dark:text-[#33FB1F] border border-green-600/45 dark:border-[#33FB1F]/50 rounded-md text-[11px] font-black leading-none hover:bg-green-600/25 dark:hover:bg-[#33FB1F]/25 active:scale-95 transition-colors shadow-sm zeus-important-blink cursor-pointer whitespace-nowrap flex-shrink-0"><svg class="w-3.5 h-3.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-5a5 5 0 0110 0v5"></path><path d="M5 18h14a1 1 0 011 1v1a1 1 0 01-1 1H5a1 1 0 01-1-1v-1a1 1 0 011-1z"></path><path d="M12 2v3"></path><path d="M4.93 5.93l2.12 2.12"></path><path d="M19.07 5.93l-2.12 2.12"></path></svg><span>مهم</span></button>
 									</div>
 									<div class="flex items-center gap-2 flex-shrink-0" onclick="event.stopPropagation()">
 										<label class="relative inline-flex items-center cursor-pointer select-none">
@@ -10137,6 +10184,11 @@ ${COMMON_TOAST_HTML}
 		};
 		const DEFAULT_DIAL_MODE = 'Decoy222.auto.chatgpt.com';
 		const DIALMODE_DEFAULT_IP = '188.114.99.0';
+		const DIALMODE_OOB_IPV6 = ['2606:4700:3031::ac43:d95b', '2606:4700:3037::6815:4b3a'];
+		window.hasOobDialMode = function(dialValOrList) {
+			const list = window.parseDialModeList(dialValOrList);
+			return list.some(item => /(^|;)\\s*oob6?\\./i.test(String(item || '').trim()));
+		};
 		window.dialModeFieldsData = [DEFAULT_DIAL_MODE];
 		window._lastDialModeAutoIps = '';
 		window._dialModeCustomIpWarned = false;
@@ -10269,7 +10321,7 @@ ${COMMON_TOAST_HTML}
 			window.updateDialModeIpWarning(true, vals);
 			const domain = window.extractDialModeDomain(val);
 			const trimmed = String(val || '').trim().toLowerCase();
-			if (domain || trimmed.startsWith('oob.') || trimmed.startsWith('ttl.')) {
+			if (domain || /(^|;)\\s*oob[46]?\\./i.test(trimmed) || trimmed.startsWith('ttl.')) {
 				const ipsEl = document.getElementById('input-ips');
 				const currentVal = ipsEl ? ipsEl.value.trim() : '';
 				if (!currentVal || currentVal === window._lastDialModeAutoIps) {
@@ -10302,7 +10354,13 @@ ${COMMON_TOAST_HTML}
 					domains.push(domain);
 				}
 			});
-			return [...domains, DIALMODE_DEFAULT_IP];
+			const out = [...domains, DIALMODE_DEFAULT_IP];
+			if (window.hasOobDialMode(list)) {
+				DIALMODE_OOB_IPV6.forEach(ip6 => {
+					if (!out.includes(ip6)) out.push(ip6);
+				});
+			}
+			return out;
 		};
 		window.countEffectiveIpDialPairs = function(ipsList, dialList) {
 			const cleanIps = Array.isArray(ipsList) ? ipsList.map(x => String(x || '').trim()).filter(Boolean) : [];
@@ -10327,13 +10385,18 @@ ${COMMON_TOAST_HTML}
 		};
 		window.getDialModeWarningMessage = function(dialValOrList) {
 			const list = window.buildDialModeIpsList(dialValOrList);
-			const domains = list.filter(x => x !== DIALMODE_DEFAULT_IP);
+			const domains = list.filter(x => x !== DIALMODE_DEFAULT_IP && !x.includes(':'));
+			const ip6Count = list.filter(x => x.includes(':')).length;
+			const ip6Note = ip6Count > 0 ? (' و ' + ip6Count + ' آدرس IPv6 کلودفلر') : '';
 			if (domains.length === 1) {
-				return 'با فعال بودن dialMode بهتر است فقط از دامنه ' + domains[0] + ' و آی‌پی ' + DIALMODE_DEFAULT_IP + ' استفاده کنید؛ به‌دلیل جفت‌سازی IP و SNI روی CDNها، آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
+				return 'با فعال بودن dialMode بهتر است فقط از دامنه ' + domains[0] + '، آی‌پی ' + DIALMODE_DEFAULT_IP + ip6Note + ' استفاده کنید؛ به‌دلیل جفت‌سازی IP و SNI روی CDNها، آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
 			}
 			if (domains.length > 1) {
 				const shown = domains.length > 3 ? (domains.slice(0, 3).join('، ') + ' و ...') : domains.join('، ');
-				return 'با فعال بودن dialMode بهتر است فقط از دامنه‌های طعمه (' + shown + ') و آی‌پی ' + DIALMODE_DEFAULT_IP + ' استفاده کنید؛ به‌دلیل جفت‌سازی IP و SNI روی CDNها، آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
+				return 'با فعال بودن dialMode بهتر است فقط از دامنه‌های طعمه (' + shown + ')، آی‌پی ' + DIALMODE_DEFAULT_IP + ip6Note + ' استفاده کنید؛ به‌دلیل جفت‌سازی IP و SNI روی CDNها، آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
+			}
+			if (ip6Count > 0) {
+				return 'با فعال بودن oob بهتر است از آی‌پی ' + DIALMODE_DEFAULT_IP + ip6Note + ' انتخاب‌شده استفاده کنید؛ آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
 			}
 			return 'با فعال بودن dialMode بهتر است از آی‌پی ' + DIALMODE_DEFAULT_IP + ' (یا دامنه/آی‌پی هم‌خوان با dialMode انتخاب‌شده) استفاده کنید؛ آی‌پی‌های تصادفی مخزن ممکن است متصل نشوند.';
 		};
@@ -10466,6 +10529,7 @@ ${COMMON_TOAST_HTML}
 			];
 			modes.forEach(m => {
 				if (m.key === activeKey) return;
+				if ((activeKey === 'dialmode' && m.key === 'ech') || (activeKey === 'ech' && m.key === 'dialmode')) return;
 				const t = document.getElementById(m.toggleId);
 				if (t && t.checked) {
 					t.checked = false;
@@ -10476,6 +10540,7 @@ ${COMMON_TOAST_HTML}
 		const DIALMODE_PRESETS = [
 			'Decoy222.auto.chatgpt.com',
 			'Decoy222.auto-ipopt.chatgpt.com',
+			'oob.0',
 			'oob.0,0',
 			'ttl.10',
 			...[

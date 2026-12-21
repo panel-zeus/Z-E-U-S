@@ -1,1 +1,1 @@
-socks5://dcamswzx:kp2y9i6qcfa9@three-us.zeus-prx.tokenized.name:4123
+http://NYx:NYx@104.207.90.32:46269

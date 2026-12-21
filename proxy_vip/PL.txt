@@ -1,1 +1,1 @@
-socks5://widoloma:w61ce0xkgsg7@three-eu.zeus-prx.tokenized.name:3160
+http://NYx:NYx@104.207.90.32:45030

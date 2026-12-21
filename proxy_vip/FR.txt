@@ -1,1 +1,2 @@
-http://NYx:NYx@74.208.171.68:50430
+socks5://enelytcu:38AixA1pgoRv@15.188.86.184:1080
+http://NYx:NYx@104.207.90.32:26127
