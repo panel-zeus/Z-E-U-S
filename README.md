@@ -6,7 +6,7 @@
 <div align="center">
  
 # ⚡ ZEUS PANEL
-[![Version](https://img.shields.io/badge/Version-v2.4.5-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
+[![Version](https://img.shields.io/badge/Version-v2.5.0-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
 [![Platform](https://img.shields.io/badge/Platform-Cloudflare%20Workers%20%26%20Pages-f38020.svg?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![License](https://img.shields.io/badge/License-Proprietary%20(Non--Commercial)-red.svg?style=for-the-badge)](https://github.com/panel-zeus/Z-E-U-S/blob/main/LICENSE)
 [![Telegram](https://img.shields.io/badge/Community-PANEL__ZEUS-2CA5E0.svg?style=for-the-badge&logo=telegram)](https://t.me/PANEL_ZEUS)
@@ -83,15 +83,17 @@
 ## <a id="features"></a>⚡️ Features & Capabilities
 
 ### 🚀 Protocols & Core Routing
-* 📡 **Triple-Protocol Engine:** Simultaneous or individual configuration generation for VLESS, Trojan, and Shadowsocks (with `v2ray-plugin` over WebSocket and `aes-256-gcm`).
+* 📡 **Triple-Protocol & Multi-Transport Engine:** Simultaneous or selective configuration generation for **VLESS**, **Trojan**, and **Shadowsocks** (`v2ray-plugin` over WebSocket, `aes-256-gcm`) across **WebSocket**, **XHTTP (`packet-up`)**, and **gRPC (`gun`)** transports.
 
-* ✈️ **Cloudflare-Native Telegram WebProxy:** Zero-VPS serverless Telegram WebProxy running directly on Cloudflare Workers, featuring custom Secrets, live traffic (GB) and request tracking, active session counter, and direct `t.me/webproxy` connection links.
+* ⚡ **Serverless XHTTP (`packet-up`) & Smart gRPC:** Built-in `ZeusXhttpSession` **Durable Object** support with automatic Worker binding setup for reliable `XHTTP (packet-up)` over `443 TLS` on `workers.dev` and custom domains, plus Smart **gRPC** (`mode=gun`, HTTP/2) gated automatically to Custom Domains.
 
-* 🌍 **Smart Placement & Region Switcher:** Adjust Cloudflare Worker egress regions (AWS US, Europe, Asia datacenters) to change the exit location of direct (🌐) configs without needing an external proxy.
+* ✈️ **Cloudflare-Native Telegram WebProxy:** Zero-VPS serverless Telegram WebProxy running directly on Cloudflare Workers (with automatic `pages.dev` compatibility warnings), featuring custom Secrets, live traffic (GB) and request tracking, active session counter, and direct `t.me/webproxy` connection links.
 
-* 🚀 **Rocket Single-Location Quick Creator:** Automated parallel ping benchmarking across all VIP proxies of a chosen country, instantly deploying the fastest node with a single click.
+* 🌍 **Smart Placement & Region Switcher:** Adjust Cloudflare Worker egress regions (AWS, Azure, GCP datacenters) to change the exit location of direct (🌐) configs without needing an external proxy.
 
-* 🌐 **Instant User Provisioning:** One-click quick creation for direct configs (with region capsule) and multi-location setups (up to 8 concurrent proxy locations).
+* 🚀 **Rocket Single-Location Quick Creator:** Automated parallel ping benchmarking across all VIP proxies of a chosen country, instantly deploying the fastest node with a single click (automatically enabling default `dialMode` on `pages.dev` panels).
+
+* 🌐 **Instant User Provisioning:** One-click quick creation for direct configs (with region capsule) and multi-location setups (up to 8 concurrent proxy locations), automatically applying default `dialMode` settings on Cloudflare Pages (`pages.dev`).
 
 * 🔀 **Auto Proxy Fallback & IP Rotation:** Automatic failover of unhealthy proxies to live VIP nodes, paired with scheduled Clean IP rotation for specific mobile operators.
 
@@ -102,7 +104,9 @@
 
 * 🇮🇷 **ISP-Optimized Presets:** One-click fragmentation presets tailored for Iranian network operators (MCI, Irancell, Rightel, TCI, and low-latency Gaming mode).
 
-* 🎭 **Patterniha Integration:** Full native support for advanced JSON fragmentation (`fm`), Custom Cipher Suites (`cs`), and TLS Masking (Custom SNI / Host).
+* 🎭 **Patterniha & Multi-`dialMode` Integration:** Full support for multi-select `dialMode` (`Decoy222`, `oob.0`, `oob.0,0`, `ttl.10`) with automatic Cloudflare IPv6 pairs for `oob`, smart IP–SNI pairing (`188.114.99.0` scoped cleanly to `chatgpt.com`), automatic Clean IP restoration when disabled, plus advanced JSON fragmentation (`fm`), Custom Cipher Suites (`cs`), and TLS Masking (`mask`) compatibility guards.
+
+* 📱 **ArasClient, PattN & Multi-Client Delivery:** Dynamic latest-release resolver for **ArasClient** (universal APK), **PattNG**, **PattN**, Hiddify, Karing, and FlClash, alongside unified config naming (`ZEUS | <Flag> | <User> | <Proto> | <Transport> | <Port>`) and plain-text/standard/compact subscription feeds (`?client=standard`, `?profile=compact`).
 
 * 🕵️ **ClientHello Fingerprint Simulator:** Spoofs TLS browser signatures (Chrome, Safari, iOS, Android, Edge) to blend into regular web traffic.
 
@@ -139,7 +143,7 @@
 
 * 📲 **Progressive Web App (PWA):** One-click installable app on iOS, Android, Windows, and macOS with native app feel.
 
-* 🔗 **Self-Service Portals:** Automatic generation of Base64 subscriptions, YAML configs (Clash/Sing-box), QR codes, and user status pages with `Subscription-Userinfo` headers.
+* 🔗 **Self-Service Portals:** Automatic generation of Base64 & plain-text subscriptions (Hiddify-compatible), Clash/Mihomo YAML configs (`ws-opts`, `xhttp-opts`, `grpc-opts`), QR codes, and user status pages with `Subscription-Userinfo` headers.
 
 ### 🤖 Deployment & Automation
 * 🚀 **One-Click Telegram Bot Deployment:** Complete zero-coding setup of Workers, subdomains, and D1 database via `@ZEUS_PANEL_BOT`.

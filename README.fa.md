@@ -8,7 +8,7 @@
 <div align="center">
  
 # ⚡ پنل زئوس
-[![Version](https://img.shields.io/badge/Version-v2.4.5-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
+[![Version](https://img.shields.io/badge/Version-v2.5.0-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
 [![Platform](https://img.shields.io/badge/Platform-Cloudflare%20Workers%20%26%20Pages-f38020.svg?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![License](https://img.shields.io/badge/License-Proprietary%20(Non--Commercial)-red.svg?style=for-the-badge)](https://github.com/panel-zeus/Z-E-U-S/blob/main/LICENSE)
 [![Telegram](https://img.shields.io/badge/Community-PANEL__ZEUS-2CA5E0.svg?style=for-the-badge&logo=telegram)](https://t.me/PANEL_ZEUS)
@@ -85,15 +85,17 @@
 ## <a id="features"></a>⚡️ ویژگی‌ها و قابلیت‌ها
 
 ### 🚀 پروتکل‌ها و مسیریابی
-* 📡 **پشتیبانی از ۳ پروتکل همزمان:** تولید همزمان یا مجزای کانفیگ‌های VLESS، Trojan و Shadowsocks (با v2ray-plugin و رمزنگاری `aes-256-gcm`).
+* 📡 **موتور ۳ پروتکل و ۳ بستر انتقال شبکه:** تولید همزمان یا مجزای کانفیگ‌های **VLESS**، **Trojan** و **Shadowsocks** (با `v2ray-plugin` و `aes-256-gcm`) روی بسترهای **WebSocket**، **XHTTP (`packet-up`)** و **gRPC (`gun`)**.
 
-* ✈️ **پروکسی وب اختصاصی تلگرام:** پیاده‌سازی کامل Telegram WebProxy روی ورکر کلودفلر (بدون نیاز به VPS)، همراه با سکرت سفارشی، مانیتورینگ مصرف و لینک مستقیم `t.me/webproxy`.
+* ⚡ **XHTTP (`packet-up`) سرورلس و gRPC هوشمند:** پیاده‌سازی بایندینگ داخلی **Durable Object (`ZeusXhttpSession`)** با فعال‌سازی خودکار روی ورکر برای اجرای پایدار `XHTTP` روی پورت ۴۴۳ TLS در `workers.dev` و دامنه شخصی، به همراه **gRPC** با قفل هوشمند روی دامنه‌های غیرشخصی.
 
-* 🌍 **تغییر ریجن و Smart Placement:** تنظیم منطقه خروجی ورکر کلودفلر (مناطق AWS اروپا، آمریکا، آسیا و...) و تغییر لوکیشن کانفیگ‌های مستقیم (🌐) بدون نیاز به پروکسی.
+* ✈️ **پروکسی وب اختصاصی تلگرام:** پیاده‌سازی کامل Telegram WebProxy روی ورکر کلودفلر (بدون نیاز به VPS) همراه با هشدار هوشمند محدودیت `pages.dev`، سکرت سفارشی، مانیتورینگ مصرف و لینک مستقیم `t.me/webproxy`.
 
-* 🚀 **ساخت آنی کانفیگ تک‌لوکیشن (راکت):** تست پینگ موازی تمام پروکسی‌های VIP کشور انتخابی و ساخت فوری سریع‌ترین کانفیگ تنها با یک کلیک.
+* 🌍 **تغییر ریجن و Smart Placement:** تنظیم منطقه خروجی ورکر کلودفلر (مناطق AWS، Azure و GCP) و تغییر لوکیشن کانفیگ‌های مستقیم (🌐) بدون نیاز به پروکسی.
 
-* 🌐 **ساخت سریع کاربر (مستقیم و مولتی‌لوکیشن):** ایجاد فوری کاربر مستقیم یا چندلوکیشنی (اختصاص همزمان تا ۸ لوکیشن مجزا).
+* 🚀 **ساخت آنی کانفیگ تک‌لوکیشن (راکت):** تست پینگ موازی تمام پروکسی‌های VIP کشور انتخابی و ساخت فوری سریع‌ترین کانفیگ تنها با یک کلیک (همراه با فعال‌سازی خودکار `dialMode` پیش‌فرض در پنل‌های `pages.dev`).
+
+* 🌐 **ساخت سریع کاربر (مستقیم و مولتی‌لوکیشن):** ایجاد فوری کاربر مستقیم یا چندلوکیشنی (اختصاص همزمان تا ۸ لوکیشن مجزا) با تنظیم خودکار `dialMode` پیش‌فرض روی کلودفلر پیجز (`pages.dev`).
 
 * 🔀 **جایگزینی خودکار پروکسی و چرخش IP:** تعویض خودکار پروکسی‌های خراب با نودهای سالم VIP و چرخش زمان‌بندی‌شده آی‌پی‌های تمیز کلودفلر برای اپراتورهای مختلف.
 
@@ -104,7 +106,9 @@
 
 * 🇮🇷 **پریست‌های آماده اپراتورها:** تنظیمات بهینه‌سازی اختصاصی و تک‌کلیکه برای همراه‌اول، ایرانسل، رایتل، مخابرات و حالت گیمینگ.
 
-* 🎭 **یکپارچگی با Patterniha:** پشتیبانی کامل از JSON فرگمنت پیشرفته (`fm`)، سایفرهای سفارشی (`cs`) و ماسک‌گذاری TLS (Custom Host/SNI).
+* 🎭 **یکپارچگی با Patterniha و `dialMode` چندگانه:** پشتیبانی از انتخاب همزمان چند روش `dialMode` (`Decoy222`، `oob.0`، `oob.0,0`، `ttl.10`) با افزودن خودکار IPv6 کلودفلر برای `oob`، جفت‌سازی هوشمند IP و SNI (تخصیص دقیق `188.114.99.0` به `chatgpt.com`)، بازگشت خودکار آی‌پی تمیز هنگام خاموش‌شدن `dialMode` و هشدارهای تداخل با JSON فرگمنت پیشرفته (`fm`)، سایفرهای سفارشی (`cs`) و ماسک‌گذاری TLS (`mask`).
+
+* 📱 **پشتیبانی از ArasClient، PattN و کلاینت‌های مدرن:** دریافت خودکار لینک دانلود آخرین نسخه یونیورسال **ArasClient**، **PattNG**، **PattN**، Hiddify، Karing و FlClash از گیت‌هاب، نام‌گذاری یک‌دست کانفیگ‌ها (`ZEUS | <Flag> | <User> | <Proto> | <Transport> | <Port>`) و خروجی ساب استاندارد/فشرده (`?client=standard` و `?profile=compact`).
 
 * 🕵️ **شبیه‌ساز اثرانگشت (ClientHello):** جعل امضای TLS مرورگرها (کروم، سافاری، iOS، اندروید و Edge) برای جلوگیری از شناسایی توسط فیلترینگ.
 
@@ -141,7 +145,7 @@
 
 * 📲 **نرم‌افزار تحت وب (PWA):** قابلیت نصب سریع پنل روی اندروید، iOS، ویندوز و مک شبیه به اپلیکیشن بومی.
 
-* 🔗 **پورتال‌های سلف‌سرویس:** ساخت خودکار لینک‌های ساب Base64، فرمت‌های YAML (کلش/سینگ‌باکس)، QR Code و هدر `Subscription-Userinfo`.
+* 🔗 **پورتال‌های سلف‌سرویس:** ساخت خودکار لینک‌های ساب Base64 و متنی (سازگار با Hiddify)، فایل‌های YAML کلش/میهومو (`ws-opts`، `xhttp-opts`، `grpc-opts`)، QR Code و هدر `Subscription-Userinfo`.
 
 ### 🤖 استقرار و اتوماسیون
 * 🚀 **دیپلوی آسان با ربات تلگرام:** راه‌اندازی کامل دیتابیس D1 و پنل بدون نیاز به کدنویسی با ربات `@ZEUS_PANEL_BOT`.
