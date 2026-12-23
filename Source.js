@@ -2435,22 +2435,28 @@ const Router = {
 			return match && match.id ? match.id : null;
 		};
 		let nsId = await findExisting();
-		if (nsId) return nsId;
 		let existingMigTag = "";
+		let hasCurrentHubRev = false;
 		try {
 			const setRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${ZEUS_XHTTP_HUB_SCRIPT_NAME}/settings`, { headers });
 			if (setRes.ok) {
 				const setData = await setRes.json().catch(() => ({}));
 				existingMigTag = setData?.result?.migrations?.tag || setData?.result?.migrations?.new_tag || setData?.result?.migration_tag || "";
+				const hubBindings = Array.isArray(setData?.result?.bindings) ? setData.result.bindings : [];
+				hasCurrentHubRev = hubBindings.some(b => b && b.name === "HUB_REV" && String(b.text || "") === "2");
 			}
 		} catch (_) { }
+		if (nsId && hasCurrentHubRev) return nsId;
 		const metadata = {
 			main_module: "hub.js",
 			compatibility_date: "2026-07-10",
 			observability: { enabled: false },
-			bindings: [{ type: "durable_object_namespace", name: "ZEUS_XHTTP_HUB", class_name: ZEUS_XHTTP_HUB_CLASS_NAME }]
+			bindings: [
+				{ type: "durable_object_namespace", name: "ZEUS_XHTTP_HUB", class_name: ZEUS_XHTTP_HUB_CLASS_NAME },
+				{ type: "plain_text", name: "HUB_REV", text: "2" }
+			]
 		};
-		if (existingMigTag !== "zeus_xhttp_hub_v1") {
+		if (!nsId && existingMigTag !== "zeus_xhttp_hub_v1") {
 			metadata.migrations = existingMigTag
 				? { new_tag: "zeus_xhttp_hub_v1", old_tag: existingMigTag, steps: [{ new_sqlite_classes: [ZEUS_XHTTP_HUB_CLASS_NAME] }] }
 				: { new_tag: "zeus_xhttp_hub_v1", new_sqlite_classes: [ZEUS_XHTTP_HUB_CLASS_NAME] };
@@ -4605,51 +4611,103 @@ ${"ex"}port class ZeusXhttpHub extends DurableObject {
     this.closeStatus = 410;
     this.uplinkAttached = false;
     this.ctrl = null;
+    this.ws = null;
     this.ended = false;
     this.nextSeq = 0;
     this.pending = new Map();
     this.bufferedBytes = 0;
-    this.idleTimer = null;
-    this.authTimer = null;
+    this.firstPendingAt = 0;
+    const sockets = ctx && typeof ctx.getWebSockets === "function" ? ctx.getWebSockets() : [];
+    if (sockets.length > 0) {
+      this.ws = sockets[sockets.length - 1];
+      this.uplinkAttached = true;
+      const att = typeof this.ws.deserializeAttachment === "function" ? this.ws.deserializeAttachment() : null;
+      if (att && typeof att === "object") {
+        this.state = att.s || 1;
+        this.closeStatus = att.c || 410;
+        this.nextSeq = Number.isInteger(att.n) ? att.n : 0;
+      }
+      if (sockets.length > 1) {
+        for (let i = 0; i < sockets.length - 1; i++) {
+          try { sockets[i].close(1000, "replaced"); } catch (_) {}
+        }
+      }
+    }
   }
-  refreshIdle() {
-    clearTimeout(this.idleTimer);
-    if (this.state === 1) this.idleTimer = setTimeout(() => this.finish(408), 120000);
+  syncAttachment() {
+    if (this.ws && typeof this.ws.serializeAttachment === "function") {
+      try {
+        this.ws.serializeAttachment({ s: this.state, c: this.closeStatus, n: this.nextSeq });
+      } catch (_) {}
+    }
   }
   finish(status = 410) {
     if (this.state === 3) return;
     this.state = 3;
     this.closeStatus = status || 410;
-    clearTimeout(this.idleTimer);
-    clearTimeout(this.authTimer);
     this.pending.clear();
     this.bufferedBytes = 0;
+    this.firstPendingAt = 0;
+    if (this.ws) {
+      this.syncAttachment();
+      const sock = this.ws;
+      this.ws = null;
+      try { sock.close(1000, "done"); } catch (_) {}
+    }
     if (!this.ended && this.ctrl) {
       this.ended = true;
       try { this.ctrl.close(); } catch (_) {}
     }
   }
   drain() {
-    if (!this.ctrl || this.ended || this.state !== 1) return;
+    if (this.ended || this.state !== 1) return;
+    if (!this.ws && !this.ctrl) return;
+    let progressed = false;
     while (this.pending.has(this.nextSeq)) {
       const pkt = this.pending.get(this.nextSeq);
       this.pending.delete(this.nextSeq);
       this.nextSeq++;
       this.bufferedBytes = Math.max(0, this.bufferedBytes - pkt.byteLength);
+      progressed = true;
       if (pkt.byteLength > 0) {
-        try { this.ctrl.enqueue(pkt); } catch (_) { this.finish(499); return; }
+        if (this.ws) {
+          try { this.ws.send(pkt); } catch (_) { this.finish(499); return; }
+        } else if (this.ctrl) {
+          try { this.ctrl.enqueue(pkt); } catch (_) { this.finish(499); return; }
+        }
       }
     }
+    if (this.pending.size === 0) this.firstPendingAt = 0;
+    if (progressed && this.ws) this.syncAttachment();
+  }
+  async webSocketClose(ws) {
+    if (!this.ws || this.ws === ws) this.finish(410);
+  }
+  async webSocketError(ws) {
+    if (!this.ws || this.ws === ws) this.finish(499);
   }
   async fetch(request) {
     const url = new URL(request.url);
     const p = url.pathname;
+    if (request.method === "GET" && p === "/hub/ws") {
+      if (this.state === 3) return new Response("Closed", { status: this.closeStatus });
+      if (this.uplinkAttached || this.ws) return new Response("Downlink already attached", { status: 409 });
+      if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+        return new Response("Upgrade required", { status: 426 });
+      }
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server);
+      this.ws = server;
+      this.uplinkAttached = true;
+      this.syncAttachment();
+      this.drain();
+      return new Response(null, { status: 101, webSocket: client });
+    }
     if (request.method === "GET" && p === "/hub/uplink") {
       if (this.state === 3) return new Response("Closed", { status: this.closeStatus });
       if (this.uplinkAttached) return new Response("Downlink already attached", { status: 409 });
       this.uplinkAttached = true;
-      clearTimeout(this.authTimer);
-      this.refreshIdle();
       const self = this;
       const body = new ReadableStream({
         start(c) { self.ctrl = c; self.drain(); },
@@ -4667,6 +4725,10 @@ ${"ex"}port class ZeusXhttpHub extends DurableObject {
       const seq = Number(seqStr);
       if (!Number.isInteger(seq) || seq < 0) return new Response("Bad seq", { status: 400 });
       if (this.state === 3) return new Response("Closed", { status: this.closeStatus });
+      if (!this.uplinkAttached && this.firstPendingAt && (Date.now() - this.firstPendingAt > 12000)) {
+        this.finish(408);
+        return new Response("Closed", { status: 408 });
+      }
       if (seq < this.nextSeq) return new Response(null, { status: 200 });
       if (seq - this.nextSeq > 64 || this.pending.size >= 64) return new Response("Overflow", { status: 429 });
       const buf = await request.arrayBuffer().catch(() => null);
@@ -4675,10 +4737,7 @@ ${"ex"}port class ZeusXhttpHub extends DurableObject {
       if (raw.byteLength > 4 * 1024 * 1024 || this.bufferedBytes + raw.byteLength > 8 * 1024 * 1024) {
         return new Response("Too large", { status: 413 });
       }
-      if (!this.uplinkAttached && !this.authTimer) {
-        this.authTimer = setTimeout(() => this.finish(408), 15000);
-      }
-      this.refreshIdle();
+      if (!this.uplinkAttached && !this.firstPendingAt) this.firstPendingAt = Date.now();
       if (!this.pending.has(seq)) {
         this.pending.set(seq, raw);
         this.bufferedBytes += raw.byteLength;
@@ -5066,7 +5125,7 @@ function createZeusHttpTransport(request, grpc, opts = {}) {
 		start() {
 			if (started || state !== 1) return;
 			started = true;
-			authTimer = setTimeout(() => finish(new Error("HTTP authentication timeout"), 408), isPacketUp ? 15000 : 10000);
+			authTimer = setTimeout(() => finish(new Error("HTTP authentication timeout"), 408), 10000);
 			refreshIdle();
 			activeSignal?.addEventListener("abort", onAbort, { once: true });
 			if (activeSignal?.aborted) onAbort(); else void pump();
@@ -5129,20 +5188,71 @@ async function handleZeusPagesXhttpHub(request, env, ctx, httpMatch, stub) {
 	if (ZEUS_HTTP_ACTIVE >= ZEUS_HTTP_MAX_ACTIVE) {
 		return new Response("Tunnel capacity reached", { status: 503 });
 	}
-	const hubRes = await stub.fetch(new Request("https://hub.internal/hub/uplink", { method: "GET" }));
-	if (!hubRes.ok || !hubRes.body) {
-		return new Response(await hubRes.text().catch(() => "Tunnel error"), {
-			status: hubRes.status || 503,
-			headers: { "Cache-Control": "no-store" }
+	let customBody = null;
+	let closeHub = null;
+	let wsRes = null;
+	try {
+		wsRes = await stub.fetch(new Request("https://hub.internal/hub/ws", { headers: { Upgrade: "websocket" } }));
+	} catch (_) { }
+	if (wsRes && wsRes.status === 101 && wsRes.webSocket) {
+		const hubWs = wsRes.webSocket;
+		hubWs.accept();
+		let streamClosed = false;
+		const closeWs = () => {
+			if (streamClosed) return;
+			streamClosed = true;
+			try { hubWs.close(1000, "done"); } catch (_) { }
+		};
+		customBody = new ReadableStream({
+			start(controller) {
+				hubWs.addEventListener("message", (ev) => {
+					if (streamClosed) return;
+					const d = ev.data;
+					if (d instanceof ArrayBuffer) {
+						if (d.byteLength > 0) controller.enqueue(new Uint8Array(d));
+					} else if (ArrayBuffer.isView(d)) {
+						if (d.byteLength > 0) controller.enqueue(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
+					} else if (typeof d === "string" && d.length > 0) {
+						controller.enqueue(TEXT_ENCODER.encode(d));
+					}
+				});
+				hubWs.addEventListener("close", () => {
+					if (streamClosed) return;
+					streamClosed = true;
+					try { controller.close(); } catch (_) { }
+				});
+				hubWs.addEventListener("error", () => {
+					if (streamClosed) return;
+					streamClosed = true;
+					try { controller.error(new Error("Hub WebSocket closed")); } catch (_) { }
+				});
+			},
+			cancel() { closeWs(); }
 		});
+		closeHub = () => closeWs();
+	} else {
+		if (wsRes && wsRes.status && wsRes.status !== 404 && wsRes.status !== 426 && wsRes.status !== 501) {
+			return new Response(await wsRes.text().catch(() => "Tunnel error"), {
+				status: wsRes.status,
+				headers: { "Cache-Control": "no-store" }
+			});
+		}
+		const hubRes = await stub.fetch(new Request("https://hub.internal/hub/uplink", { method: "GET" }));
+		if (!hubRes.ok || !hubRes.body) {
+			return new Response(await hubRes.text().catch(() => "Tunnel error"), {
+				status: hubRes.status || 503,
+				headers: { "Cache-Control": "no-store" }
+			});
+		}
+		customBody = hubRes.body;
+		closeHub = (st) => {
+			const p = stub.fetch(new Request("https://hub.internal/hub/close?status=" + (st || 410), { method: "POST" })).catch(() => { });
+			if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+		};
 	}
-	const closeHub = (st) => {
-		const p = stub.fetch(new Request("https://hub.internal/hub/close?status=" + (st || 410), { method: "POST" })).catch(() => { });
-		if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
-	};
 	const transport = createZeusHttpTransport(request, false, {
 		isPacketUp: true,
-		customBody: hubRes.body,
+		customBody,
 		externalSignal: request.signal,
 		onFinish: (_err, st) => closeHub(st)
 	});
@@ -9969,6 +10079,10 @@ const HTML_TEMPLATES = {
 											<span class="w-1.5 h-1.5 rounded-full bg-cyan-400 mt-1.5 shrink-0"></span>
 											<span><b dir="ltr">XHTTP</b>: مخصوص <b>VLESS</b> روی پورت <b>۴۴۳ TLS</b>؛ روی <b>Cloudflare Workers</b> و همچنین <b>Pages</b> قابل فعال‌سازی است.</span>
 										</div>
+									</div>
+									<div id="xhttp-limit-banner" class="p-2.5 bg-amber-50/85 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-800/70 rounded-xl flex items-start gap-2 text-[10px] leading-relaxed text-amber-800 dark:text-amber-300 shadow-sm transition-all duration-300">
+										<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+										<span class="font-bold leading-relaxed text-justify"><b dir="ltr">هشدار محدودیت XHTTP</b>: این بستر روی پلن رایگان کلودفلر بسیار محدود است و از سهمیه روزانه <b>Durable Objects</b> مصرف می‌کند؛ اتصال همزمان زیاد، دانلود سنگین یا تست پینگ گروهی می‌تواند ظرف چند ساعت سهمیه رایگان آن را پر کرده و XHTTP را تا ساعت <b>۰۳:۳۰ بامداد</b> از کار بیندازد (توصیه می‌شود بستر اصلی روی <b dir="ltr">WebSocket</b> بماند).</span>
 									</div>
 									<div id="grpc-info-banner" class="p-2.5 bg-red-50/85 dark:bg-red-950/35 border border-red-300/80 dark:border-red-900/60 rounded-xl flex items-start gap-2 text-[10px] leading-relaxed text-red-700 dark:text-red-400 shadow-sm transition-all duration-300">
 										<svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
