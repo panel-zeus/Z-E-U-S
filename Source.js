@@ -3504,7 +3504,7 @@ const Router = {
 								online_count: currentOnlineCount,
 							};
 						}));
-						let cfReqs = { today: 0, total: 0, d1Reads: 0, d1Writes: 0 };
+						let cfReqs = { today: 0, total: 0, d1Reads: 0, d1Writes: 0, doRequests: 0, doDuration: 0 };
 						try {
 							const liveCf = await getCfUsage(env);
 							const todayStr = new Date().toISOString().split("T")[0];
@@ -3529,6 +3529,8 @@ const Router = {
 							cfReqs.total = dbTotal + GLOBAL_REQ_COUNT;
 							cfReqs.d1Reads = liveCf.d1Reads;
 							cfReqs.d1Writes = liveCf.d1Writes;
+							cfReqs.doRequests = liveCf.doRequests || 0;
+							cfReqs.doDuration = liveCf.doDuration || 0;
 						} catch (e) { }
 						let deletedGb = 0;
 						let tgProxyOnline = false;
@@ -3553,6 +3555,8 @@ const Router = {
 								cfRequestsTotal: cfReqs.total,
 								d1Reads: cfReqs.d1Reads,
 								d1Writes: cfReqs.d1Writes,
+								doRequests: cfReqs.doRequests,
+								doDuration: cfReqs.doDuration,
 								deletedGb: deletedGb,
 								tgProxyOnline: tgProxyOnline ? 1 : 0,
 							}),
@@ -6388,7 +6392,7 @@ async function getCfUsage(env) {
 		} catch (e) { }
 	}
 	if (!apiToken) {
-		CF_USAGE_CACHE = { today: 0, total: 0, d1Reads: 0, d1Writes: 0 };
+		CF_USAGE_CACHE = { today: 0, total: 0, d1Reads: 0, d1Writes: 0, doRequests: 0, doDuration: 0 };
 		CF_USAGE_LAST_FETCH = nowTime;
 		CF_USAGE_CACHE_DATE = todayStr;
 		return CF_USAGE_CACHE;
@@ -6409,7 +6413,7 @@ async function getCfUsage(env) {
 			}
 		} catch (e) { }
 	}
-	if (!accountId) return CF_USAGE_CACHE || { today: 0, total: 0, d1Reads: 0, d1Writes: 0 };
+	if (!accountId) return CF_USAGE_CACHE || { today: 0, total: 0, d1Reads: 0, d1Writes: 0, doRequests: 0, doDuration: 0 };
 	try {
 		const now = new Date();
 		const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
@@ -6425,6 +6429,12 @@ async function getCfUsage(env) {
 		  }
 		  d1: d1AnalyticsAdaptiveGroups(limit: 10, filter: {datetime_geq: "${startOfDay}"}) {
 			sum { rowsRead rowsWritten }
+		  }
+		  doInv: durableObjectsInvocationsAdaptiveGroups(limit: 10, filter: {datetime_geq: "${startOfDay}"}) {
+			sum { requests }
+		  }
+		  doPer: durableObjectsPeriodicGroups(limit: 10, filter: {datetime_geq: "${startOfDay}"}) {
+			sum { duration }
 		  }
 		}
 	  }
@@ -6442,12 +6452,14 @@ async function getCfUsage(env) {
 		const totalReqs = acc?.total?.[0]?.sum?.requests || todayReqs;
 		const d1Reads = acc?.d1?.[0]?.sum?.rowsRead || 0;
 		const d1Writes = acc?.d1?.[0]?.sum?.rowsWritten || 0;
-		CF_USAGE_CACHE = { today: todayReqs, total: totalReqs, d1Reads, d1Writes };
+		const doRequests = Array.isArray(acc?.doInv) ? acc.doInv.reduce((s, r) => s + (r?.sum?.requests || 0), 0) : 0;
+		const doDuration = Array.isArray(acc?.doPer) ? acc.doPer.reduce((s, r) => s + (r?.sum?.duration || 0), 0) : 0;
+		CF_USAGE_CACHE = { today: todayReqs, total: totalReqs, d1Reads, d1Writes, doRequests, doDuration };
 		CF_USAGE_LAST_FETCH = nowTime;
 		CF_USAGE_CACHE_DATE = todayStr;
 		return CF_USAGE_CACHE;
 	} catch (e) {
-		return CF_USAGE_CACHE || { today: 0, total: 0, d1Reads: 0, d1Writes: 0 };
+		return CF_USAGE_CACHE || { today: 0, total: 0, d1Reads: 0, d1Writes: 0, doRequests: 0, doDuration: 0 };
 	}
 }
 function isIPv4(value) {
@@ -9299,7 +9311,7 @@ const HTML_TEMPLATES = {
 	</button>
 	<div id="stats-accordion-wrapper" class="zeus-acc is-open is-settled">
 		<div class="zeus-acc-inner">
-		<div class="zeus-acc-body grid grid-cols-2 lg:grid-cols-4 gap-3 px-3 pb-3 border-t border-gray-200/50 dark:border-amoled-border pt-3">
+		<div class="zeus-acc-body grid grid-cols-2 lg:grid-cols-5 gap-3 px-3 pb-3 border-t border-gray-200/50 dark:border-amoled-border pt-3">
 	<div class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-blue-400 dark:hover:border-blue-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
 		<div id="stat-total-users" class="hidden">0</div>
 		<div class="absolute -right-4 -bottom-4 w-16 h-16 bg-blue-500/10 rounded-full blur-xl group-hover:scale-150 transition duration-500"></div>
@@ -9339,7 +9351,7 @@ const HTML_TEMPLATES = {
 			</span>
 		</div>
 	</div>
-	<div id="card-cf-requests" class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-orange-400 dark:hover:border-orange-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
+	<div id="card-cf-requests" class="col-span-2 lg:col-span-1 bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-orange-400 dark:hover:border-orange-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
 		<div class="absolute -right-4 -bottom-4 w-16 h-16 bg-orange-500/10 rounded-full blur-xl group-hover:scale-150 transition duration-500"></div>
 		<div class="flex items-center justify-between relative z-10">
 			<span class="text-[11px] sm:text-xs font-semibold text-gray-500 dark:text-zinc-400 whitespace-nowrap">ریکوئست‌های روزانه</span>
@@ -9387,6 +9399,36 @@ const HTML_TEMPLATES = {
 					</div>
 					<span class="text-[9px] font-medium text-gray-500 dark:text-zinc-400 mt-1">خواندن</span>
 				</div>
+			</div>
+		</div>
+	</div>
+	<div id="card-do-usage" class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-cyan-400 dark:hover:border-cyan-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
+		<div class="absolute -right-4 -bottom-4 w-16 h-16 bg-cyan-500/10 rounded-full blur-xl group-hover:scale-150 transition duration-500"></div>
+		<div class="flex items-center justify-between relative z-10">
+			<span class="text-[11px] sm:text-xs font-semibold text-gray-500 dark:text-zinc-400 whitespace-nowrap">سهمیه روزانه DO <span class="text-[8.5px] sm:text-[9px] text-cyan-600 dark:text-cyan-400 font-bold" dir="ltr">(XHTTP)</span></span>
+			<div class="p-1 bg-cyan-50 dark:bg-cyan-950/30 text-cyan-600 dark:text-cyan-400 rounded-md flex-shrink-0">
+				<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+			</div>
+		</div>
+		<div class="relative z-10 min-w-0 flex-1 w-full mt-1">
+			<div class="grid grid-cols-2 gap-1.5 sm:gap-2 w-full mb-1.5">
+				<div class="flex flex-col items-start justify-center min-w-0">
+					<div class="flex items-baseline gap-1 whitespace-nowrap">
+						<span class="text-sm font-black text-cyan-600 dark:text-cyan-400 transition-all leading-none" id="stat-do-duration">0</span>
+						<span class="text-[9px] font-bold text-gray-400 leading-none">/ 13k</span>
+					</div>
+					<span class="text-[8.5px] sm:text-[9px] font-medium text-gray-500 dark:text-zinc-400 mt-1 whitespace-nowrap">مدت (<span dir="ltr">GB·s</span>)</span>
+				</div>
+				<div class="flex flex-col items-end justify-center border-r border-gray-100 dark:border-amoled-border pr-1.5 sm:pr-2 min-w-0">
+					<div class="flex items-baseline gap-1 whitespace-nowrap">
+						<span class="text-sm font-black text-cyan-600 dark:text-cyan-400 transition-all leading-none" id="stat-do-requests">0</span>
+						<span class="text-[9px] font-bold text-gray-400 leading-none">/ 100k</span>
+					</div>
+					<span class="text-[8.5px] sm:text-[9px] font-medium text-gray-500 dark:text-zinc-400 mt-1 whitespace-nowrap">ریکوئست</span>
+				</div>
+			</div>
+			<div class="w-full bg-gray-300 dark:bg-zinc-800 rounded-full h-1 shadow-inner">
+				<div id="stat-do-progress" class="bg-cyan-500 h-1 rounded-full transition-all duration-500" style="width: 0%"></div>
 			</div>
 		</div>
 	</div>
@@ -14383,6 +14425,26 @@ async function executeRocketCreate() {
 				if (d1WritesEl) d1WritesEl.innerText = d1Writes >= 1000 ? (d1Writes / 1000).toFixed(1) + 'k' : d1Writes;
 				const d1ReadsEl = document.getElementById('stat-d1-reads');
 				if (d1ReadsEl) d1ReadsEl.innerText = d1Reads >= 1000000 ? (d1Reads / 1000000).toFixed(2) + 'M' : (d1Reads >= 1000 ? (d1Reads / 1000).toFixed(1) + 'k' : d1Reads);
+				const doDuration = Number(data.doDuration || 0);
+				const doRequests = Number(data.doRequests || 0);
+				const doDurEl = document.getElementById('stat-do-duration');
+				if (doDurEl) doDurEl.innerText = doDuration >= 1000 ? (doDuration / 1000).toFixed(1) + 'k' : (doDuration >= 10 ? Math.round(doDuration) : (doDuration > 0 ? doDuration.toFixed(1) : '0'));
+				const doReqEl = document.getElementById('stat-do-requests');
+				if (doReqEl) doReqEl.innerText = doRequests >= 1000 ? (doRequests / 1000).toFixed(1) + 'k' : doRequests;
+				const doPct = Math.min(Math.max((doDuration / 13000) * 100, (doRequests / 100000) * 100), 100);
+				const doProgEl = document.getElementById('stat-do-progress');
+				if (doProgEl) {
+					doProgEl.style.width = doPct + '%';
+					doProgEl.className = (doPct >= 85 ? 'bg-red-500' : 'bg-cyan-500') + ' h-1 rounded-full transition-all duration-500';
+				}
+				const doCard = document.getElementById('card-do-usage');
+				if (doCard) {
+					if (doPct >= 85) {
+						doCard.className = "bg-red-50 dark:bg-red-950/20 border border-red-500 rounded-md p-2.5 shadow-[0_0_15px_rgba(239,68,68,0.35)] flex flex-col justify-center gap-1 hover:shadow-md transition duration-300 relative overflow-hidden group min-h-[64px] animate-pulse";
+					} else {
+						doCard.className = "bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-cyan-400 dark:hover:border-cyan-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]";
+					}
+				}
 				const rawCfRequests = data.cfRequestsToday || 0;
 				window.maxCfRequestsToday = Math.max(window.maxCfRequestsToday || 0, rawCfRequests);
 				const cfRequests = window.maxCfRequestsToday;
@@ -14390,7 +14452,7 @@ async function executeRocketCreate() {
 				const warningBtn = document.getElementById('cf-warning-btn');
 				if (cfRequests >= 90000) {
 					if (reqCard) {
-						reqCard.className = "bg-red-50 dark:bg-red-950/20 border border-red-500 rounded-md p-2.5 shadow-[0_0_15px_rgba(239,68,68,0.4)] flex flex-col justify-center gap-1 hover:shadow-md transition duration-300 relative overflow-hidden group min-h-[64px] animate-pulse";
+						reqCard.className = "col-span-2 lg:col-span-1 bg-red-50 dark:bg-red-950/20 border border-red-500 rounded-md p-2.5 shadow-[0_0_15px_rgba(239,68,68,0.4)] flex flex-col justify-center gap-1 hover:shadow-md transition duration-300 relative overflow-hidden group min-h-[64px] animate-pulse";
 					}
 					if (warningBtn) {
 						const wasHidden = warningBtn.classList.contains('hidden');
@@ -14400,7 +14462,7 @@ async function executeRocketCreate() {
 					if (!window.hasShownUsageWarning) { openUsageWarning(); window.hasShownUsageWarning = true; }
 				} else {
 					if (reqCard) {
-						reqCard.className = "bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-orange-400 dark:hover:border-orange-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]";
+						reqCard.className = "col-span-2 lg:col-span-1 bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-orange-400 dark:hover:border-orange-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]";
 					}
 					if (warningBtn) { warningBtn.classList.add('hidden'); }
 				}
