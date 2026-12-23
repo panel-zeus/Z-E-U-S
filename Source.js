@@ -9631,7 +9631,7 @@ const HTML_TEMPLATES = {
 	</div>
 </div>
 <div id="global-message-modal" class="fixed inset-0 z-[86] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border-2 border-red-500/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+	<div class="w-full max-w-md md:max-w-3xl bg-white dark:bg-amoled-card border-2 border-red-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
 		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
 		<div id="global-message-content" class="mb-6 w-full text-center font-medium leading-relaxed">
 		</div>
@@ -9940,8 +9940,8 @@ const HTML_TEMPLATES = {
 												</div>
 												<div class="flex-1 min-w-0">
 													<span class="text-[11px] sm:text-xs font-black text-gray-800 dark:text-zinc-200 block whitespace-nowrap" dir="ltr">XHTTP</span>
-													<span id="xhttp-sub-mobile" class="sm:hidden text-[8.5px] font-bold text-cyan-600 dark:text-cyan-400 block whitespace-nowrap" dir="ltr">packet-up • 443</span>
-													<span id="xhttp-sub-desktop" class="hidden sm:block text-[9.5px] text-gray-500 dark:text-zinc-400 font-normal whitespace-nowrap">مد packet-up • ۴۴۳</span>
+													<span id="xhttp-sub-mobile" class="sm:hidden text-[8.5px] font-bold text-cyan-600 dark:text-cyan-400 block whitespace-nowrap" dir="ltr">443 • TLS</span>
+													<span id="xhttp-sub-desktop" class="hidden sm:block text-[9.5px] text-gray-500 dark:text-zinc-400 font-normal whitespace-nowrap">پورت ۴۴۳ • TLS</span>
 												</div>
 											</div>
 											<input type="checkbox" id="input-transport-xhttp" onchange="handleTransportChange(this)" class="w-4 h-4 mt-0.5 sm:mt-0 rounded focus:ring-green-500/50 bg-white dark:bg-amoled-input border-gray-300 dark:border-amoled-border cursor-pointer text-green-600 flex-shrink-0" style="filter: none !important; accent-color: #16a34a !important;">
@@ -9967,7 +9967,7 @@ const HTML_TEMPLATES = {
 										</div>
 										<div class="flex items-start gap-1.5">
 											<span class="w-1.5 h-1.5 rounded-full bg-cyan-400 mt-1.5 shrink-0"></span>
-											<span><b dir="ltr">XHTTP (packet-up)</b>: مخصوص <b>VLESS</b> روی پورت <b>۴۴۳ TLS</b>؛ روی <b>Cloudflare Workers</b> و همچنین <b>Pages</b> (با بایندینگ <span class="font-mono" dir="ltr">ZEUS_XHTTP_DO</span> / Hub) قابل فعال‌سازی است.</span>
+											<span><b dir="ltr">XHTTP</b>: مخصوص <b>VLESS</b> روی پورت <b>۴۴۳ TLS</b>؛ روی <b>Cloudflare Workers</b> و همچنین <b>Pages</b> قابل فعال‌سازی است.</span>
 										</div>
 									</div>
 									<div id="grpc-info-banner" class="p-2.5 bg-red-50/85 dark:bg-red-950/35 border border-red-300/80 dark:border-red-900/60 rounded-xl flex items-start gap-2 text-[10px] leading-relaxed text-red-700 dark:text-red-400 shadow-sm transition-all duration-300">
@@ -10378,11 +10378,11 @@ const HTML_TEMPLATES = {
 									</div>
 									<div class="p-2.5 bg-emerald-50/90 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-										<span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 leading-relaxed">مزیت ویژه: با فعال کردن این قابلیت، پنل‌های مستقر روی کلودفلر پیجز (<span class="font-mono" dir="ltr">pages.dev</span>) نیز روی <b>WebSocket</b> و <b>XHTTP</b> (پس از اتصال <span class="font-mono" dir="ltr">ZEUS_XHTTP_DO</span>) بدون نیاز به دامنه شخصی متصل می‌شوند.</span>
+										<span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 leading-relaxed">مزیت ویژه: با فعال کردن این قابلیت، پنل‌های مستقر روی کلودفلر پیجز (<span class="font-mono" dir="ltr">pages.dev</span>) نیز روی <b>WebSocket</b> و <b>XHTTP</b> بدون نیاز به دامنه شخصی متصل می‌شوند.</span>
 									</div>
 									<div id="dialmode-xhttp-warning" class="hidden p-2.5 bg-red-50/85 dark:bg-red-950/35 border border-red-300/80 dark:border-red-900/60 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
-										<span class="text-[10px] font-bold text-red-700 dark:text-red-400 leading-relaxed">هشدار سازگاری با <b dir="ltr">XHTTP / gRPC</b>: بستر XHTTP (<span class="font-mono" dir="ltr">packet-up</span>) اتصال‌های موازی باز می‌کند و استفاده همزمان از <b>dialMode</b> روی آن نسبت به WebSocket ناپایدارتر است (و فقط روی <b>PattN / PattNG / ArasClient</b> کار می‌کند). برای استفاده از dialMode، بستر <b>WebSocket</b> پایدارتر است.</span>
+										<span class="text-[10px] font-bold text-red-700 dark:text-red-400 leading-relaxed">هشدار سازگاری با <b dir="ltr">XHTTP / gRPC</b>: استفاده همزمان از <b>dialMode</b> روی بستر XHTTP نسبت به WebSocket ناپایدارتر است (و فقط روی <b>PattN / PattNG / ArasClient</b> کار می‌کند). برای استفاده از dialMode، بستر <b>WebSocket</b> پایدارتر است.</span>
 									</div>
 									<div class="p-2.5 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
@@ -10428,7 +10428,7 @@ const HTML_TEMPLATES = {
 									</button>
 									<div id="adv-http-warning" class="hidden p-2.5 bg-red-50/85 dark:bg-red-950/35 border border-red-300/80 dark:border-red-900/60 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
-										<span class="text-[10px] font-bold text-red-700 dark:text-red-400 leading-relaxed">تداخل با <b dir="ltr">XHTTP / gRPC</b>: مقادیر پیش‌فرض Patterniha در بخش <span class="font-mono" dir="ltr">fm</span> بسته‌های بعد از هندشیک (<span class="font-mono" dir="ltr">packets: 1-1</span>) را نیز تکه‌تکه می‌کنند که در XHTTP (<span class="font-mono" dir="ltr">packet-up</span>) و gRPC می‌تواند باعث کُندی یا ناپایداری آپلود شود؛ همچنین <span class="font-mono" dir="ltr">mask</span> فقط در <b>PattN / PattNG</b> پشتیبانی می‌شود.</span>
+										<span class="text-[10px] font-bold text-red-700 dark:text-red-400 leading-relaxed">تداخل با <b dir="ltr">XHTTP / gRPC</b>: مقادیر پیش‌فرض Patterniha در بخش <span class="font-mono" dir="ltr">fm</span> بسته‌های بعد از هندشیک (<span class="font-mono" dir="ltr">packets: 1-1</span>) را نیز تکه‌تکه می‌کنند که در XHTTP و gRPC می‌تواند باعث کُندی یا ناپایداری آپلود شود؛ همچنین <span class="font-mono" dir="ltr">mask</span> فقط در <b>PattN / PattNG</b> پشتیبانی می‌شود.</span>
 									</div>
 									<div class="p-2.5 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
@@ -15181,8 +15181,8 @@ async function executeRocketCreate() {
 			if (ssDesk) ssDesk.innerText = isSsSupported ? 'پروتکل امن سبک' : '🔒 با dialMode ناسازگار';
 			const xhttpMob = document.getElementById('xhttp-sub-mobile');
 			const xhttpDesk = document.getElementById('xhttp-sub-desktop');
-			if (xhttpMob) xhttpMob.innerText = isXhttpSupported ? 'packet-up • 443' : '🔒 نیازمند DO';
-			if (xhttpDesk) xhttpDesk.innerText = isXhttpSupported ? 'مد packet-up • ۴۴۳' : '🔒 نیازمند اتصال DO';
+			if (xhttpMob) xhttpMob.innerText = isXhttpSupported ? '443 • TLS' : '🔒 نیازمند DO';
+			if (xhttpDesk) xhttpDesk.innerText = isXhttpSupported ? 'پورت ۴۴۳ • TLS' : '🔒 نیازمند اتصال DO';
 			const grpcMob = document.getElementById('grpc-sub-mobile');
 			const grpcDesk = document.getElementById('grpc-sub-desktop');
 			if (grpcMob) grpcMob.innerText = isCustomDomain ? 'دامنه شخصی ✓' : '🔒 دامنه شخصی';
@@ -15394,7 +15394,7 @@ async function executeRocketCreate() {
 				window.ZEUS_PLATFORM.hasXhttpDo = true;
 				window.ZEUS_PLATFORM.hasCfToken = true;
 				window.syncProtocolTransportUI(true);
-				if (typeof showToast === 'function') showToast('✅ Durable Object (ZEUS_XHTTP_DO) با موفقیت فعال شد! XHTTP (packet-up) آماده است.', 'success');
+				if (typeof showToast === 'function') showToast('✅ XHTTP با موفقیت روی پنل فعال و آماده استفاده شد!', 'success');
 			} catch (err) {
 				if (typeof showToast === 'function') showToast('❌ ' + (err.message || 'خطا در فعال‌سازی'), 'error');
 				else alert('❌ ' + (err.message || 'خطا در فعال‌سازی'));

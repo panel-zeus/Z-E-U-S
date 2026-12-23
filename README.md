@@ -83,9 +83,9 @@
 ## <a id="features"></a>⚡️ Features & Capabilities
 
 ### 🚀 Protocols & Core Routing
-* 📡 **Triple-Protocol & Multi-Transport Engine:** Simultaneous or selective configuration generation for **VLESS**, **Trojan**, and **Shadowsocks** (`v2ray-plugin` over WebSocket, `aes-256-gcm`) across **WebSocket**, **XHTTP (`packet-up`)**, and **gRPC (`gun`)** transports.
+* 📡 **Triple-Protocol & Multi-Transport Engine:** Simultaneous or selective configuration generation for **VLESS**, **Trojan**, and **Shadowsocks** (`v2ray-plugin` over WebSocket, `aes-256-gcm`) across **WebSocket**, **XHTTP**, and **gRPC** transports.
 
-* ⚡ **Serverless XHTTP (`packet-up`) & Smart gRPC:** Built-in `ZeusXhttpSession` **Durable Object** support with automatic Worker binding setup for reliable `XHTTP (packet-up)` over `443 TLS` on `workers.dev` and custom domains, plus Smart **gRPC** (`mode=gun`, HTTP/2) gated automatically to Custom Domains.
+* ⚡ **Serverless XHTTP & Smart gRPC:** Built-in **XHTTP** support on both `workers.dev` and `pages.dev` (plus Custom Domains) over `443 TLS`, alongside Smart **gRPC** gated automatically to Custom Domains.
 
 * ✈️ **Cloudflare-Native Telegram WebProxy:** Zero-VPS serverless Telegram WebProxy running directly on Cloudflare Workers (with automatic `pages.dev` compatibility warnings), featuring custom Secrets, live traffic (GB) and request tracking, active session counter, and direct `t.me/webproxy` connection links.
 
