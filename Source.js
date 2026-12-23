@@ -3426,10 +3426,10 @@ const Router = {
 							? (dial_mode ? Array.from(new Map(String(dial_mode).split(/\r?\n/).map(d => d.trim()).filter(Boolean).map(d => [d.toLowerCase(), d])).values()).join("\n") || null : null)
 							: (existingUser && existingUser.dial_mode ? existingUser.dial_mode : null);
 						let effectiveConnPut = finalConnType !== undefined ? finalConnType : (existingUser && existingUser.connection_type ? existingUser.connection_type : "vless");
-						if ((zeusIsPagesHost(url.hostname) || Boolean(finalDialModePut)) && /\bshadowsocks\b/i.test(effectiveConnPut)) {
+						if (Boolean(finalDialModePut) && /\bshadowsocks\b/i.test(effectiveConnPut)) {
 							const filteredProtosPut = String(effectiveConnPut).toLowerCase().split(/[\s,]+/).map(s => s.trim()).filter(p => p && p !== "shadowsocks");
 							if (filteredProtosPut.length === 0) {
-								return new Response(JSON.stringify({ error: "پروتکل Shadowsocks از dialMode پشتیبانی نمی‌کند و روی دامنه pages.dev مسدود می‌شود. لطفاً از VLESS یا Trojan استفاده کنید." }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
+								return new Response(JSON.stringify({ error: "پروتکل Shadowsocks از dialMode پشتیبانی نمی‌کند. لطفاً dialMode را خاموش کنید یا از VLESS / Trojan استفاده کنید." }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
 							}
 							effectiveConnPut = filteredProtosPut.join(",");
 							if (finalConnType !== undefined) finalConnType = effectiveConnPut;
@@ -3605,10 +3605,10 @@ const Router = {
 						}
 						const trojanHash = sha224Pure(finalUuid);
 						const finalDialModePost = dial_mode ? Array.from(new Map(String(dial_mode).split(/\r?\n/).map(d => d.trim()).filter(Boolean).map(d => [d.toLowerCase(), d])).values()).join("\n") || null : null;
-						if ((zeusIsPagesHost(url.hostname) || Boolean(finalDialModePost)) && /\bshadowsocks\b/i.test(finalConnType)) {
+						if (Boolean(finalDialModePost) && /\bshadowsocks\b/i.test(finalConnType)) {
 							const filteredProtosPost = String(finalConnType).toLowerCase().split(/[\s,]+/).map(s => s.trim()).filter(p => p && p !== "shadowsocks");
 							if (filteredProtosPost.length === 0) {
-								return new Response(JSON.stringify({ error: "پروتکل Shadowsocks از dialMode پشتیبانی نمی‌کند و روی دامنه pages.dev مسدود می‌شود. لطفاً از VLESS یا Trojan استفاده کنید." }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
+								return new Response(JSON.stringify({ error: "پروتکل Shadowsocks از dialMode پشتیبانی نمی‌کند. لطفاً dialMode را خاموش کنید یا از VLESS / Trojan استفاده کنید." }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
 							}
 							finalConnType = filteredProtosPost.join(",");
 						}
@@ -3963,7 +3963,7 @@ const SubscriptionService = {
 			return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(c) ? c : "";
 		};
 		const dialModeList = user.dial_mode ? Array.from(new Map(String(user.dial_mode).split(/\r?\n/).map(d => d.trim()).filter(Boolean).map(d => [d.toLowerCase(), d])).values()) : [];
-		const ssSupported = !zeusIsPagesHost(host) && dialModeList.length === 0;
+		const ssSupported = dialModeList.length === 0;
 		const dialDecoyDomainSet = new Set(dialModeList.map(extractDialModeDom).filter(Boolean));
 		const nodeLinks = [];
 		if (enableWs) {
@@ -4232,7 +4232,7 @@ const SubscriptionService = {
 		const enableTrojan = connType.includes("trojan");
 		const enableSS = connType.includes("shadowsocks");
 		const yamlDialModeList = user.dial_mode ? String(user.dial_mode).split(/\r?\n/).map(d => d.trim()).filter(Boolean) : [];
-		const ssSupportedYaml = !zeusIsPagesHost(host) && yamlDialModeList.length === 0;
+		const ssSupportedYaml = yamlDialModeList.length === 0;
 		let activeTransports = zeusResolveTransportsForHost(user.transports, user.connection_type, host, httpTransportsAllowed, xhttpSupported);
 		const enableWs = activeTransports.includes("ws");
 		const enableXhttp = activeTransports.includes("xhttp");
@@ -8293,7 +8293,7 @@ links.push('vle' + 'ss://' + (user.uuid || '') + '@0.0.0.0:1?encryption=none&sec
 				return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(c) ? c : "";
 			};
 			const dialModeList = user.dial_mode ? Array.from(new Map(String(user.dial_mode).split(/\\r?\\n/).map(function(d){return d.trim();}).filter(Boolean).map(function(d){return [d.toLowerCase(), d];})).values()) : [];
-			const ssSupportedClient = !zeusIsPagesDomainHost(host) && dialModeList.length === 0;
+			const ssSupportedClient = dialModeList.length === 0;
 			const dialDecoyDomainSet = new Set(dialModeList.map(extractDialModeDom).filter(Boolean));
 			const nodeLinks = [];
 			if (enableWs) {
@@ -9714,7 +9714,7 @@ const HTML_TEMPLATES = {
 								</div>
 								<div id="ss-info-banner" class="p-2 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg flex items-start gap-2 shadow-sm transition-all duration-300">
 									<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
-									<span class="text-[10px] font-bold text-amber-700 dark:text-amber-400 leading-relaxed text-justify">شدوساکس فقط روی <b>WebSocket</b> (بدون <span class="font-mono" dir="ltr">dialMode</span> و روی دامنه‌ای غیر از <span class="font-mono" dir="ltr">pages.dev</span>) کار می‌کند؛ برای استفاده در موبایل از <a data-app-id="android-arasclient" href="https://github.com/ArasTey/ArasClient/releases/latest" target="_blank" class="text-blue-600 dark:text-blue-400 underline hover:opacity-80 transition-opacity font-bold">ArasClient</a> استفاده کنید.</span>
+									<span class="text-[10px] font-bold text-amber-700 dark:text-amber-400 leading-relaxed text-justify">شدوساکس فقط روی <b>WebSocket</b> (و بدون <span class="font-mono" dir="ltr">dialMode</span>) کار می‌کند؛ برای استفاده در موبایل از <a data-app-id="android-arasclient" href="https://github.com/ArasTey/ArasClient/releases/latest" target="_blank" class="text-blue-600 dark:text-blue-400 underline hover:opacity-80 transition-opacity font-bold">ArasClient</a> استفاده کنید.</span>
 								</div>
 								<div class="pt-3 border-t border-gray-200/70 dark:border-amoled-border space-y-2.5">
 									<div class="flex items-center justify-between gap-2 flex-wrap">
@@ -10168,7 +10168,7 @@ const HTML_TEMPLATES = {
 										<button type="button" onclick="toggleDialModePresetsAccordion()" class="w-full flex items-center justify-between px-3 py-2 bg-amber-100/50 dark:bg-amber-900/30 hover:bg-amber-100/80 dark:hover:bg-amber-900/45 transition cursor-pointer">
 											<span class="text-[10px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
 												<span>مقادیر آماده (کلیک برای فعال / غیرفعال‌سازی):</span>
-												<span id="dialmode-presets-count" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[9px]">54</span>
+												<span id="dialmode-presets-count" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[9px]">52</span>
 											</span>
 											<svg id="dialmode-presets-icon" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 										</button>
@@ -10182,7 +10182,7 @@ const HTML_TEMPLATES = {
 									</div>
 									<div class="p-2.5 bg-emerald-50/90 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-										<span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 leading-relaxed">مزیت ویژه: با فعال کردن این قابلیت، کانفیگ‌های <b>WebSocket</b> پنل‌های مستقر روی کلودفلر پیجز (<span class="font-mono" dir="ltr">pages.dev</span>) نیز بدون نیاز به دامنه شخصی متصل می‌شوند (بستر XHTTP روی pages.dev پشتیبانی نمی‌شود).</span>
+										<span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 leading-relaxed">مزیت ویژه: با فعال کردن این قابلیت، پنل‌های مستقر روی کلودفلر پیجز (<span class="font-mono" dir="ltr">pages.dev</span>) نیز روی <b>WebSocket</b> و <b>XHTTP</b> (پس از اتصال <span class="font-mono" dir="ltr">ZEUS_XHTTP_DO</span>) بدون نیاز به دامنه شخصی متصل می‌شوند.</span>
 									</div>
 									<div id="dialmode-xhttp-warning" class="hidden p-2.5 bg-red-50/85 dark:bg-red-950/35 border border-red-300/80 dark:border-red-900/60 rounded-lg flex items-start gap-2 shadow-sm">
 										<svg class="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
@@ -11345,9 +11345,8 @@ ${COMMON_TOAST_HTML}
 			return true;
 		};
 		window.isZeusSsSupported = function() {
-			const isPagesDom = zeusIsPagesDomainHost(window.location ? window.location.hostname : '');
 			const dialActive = typeof window.isDialModeActive === 'function' ? window.isDialModeActive() : false;
-			return !isPagesDom && !dialActive;
+			return !dialActive;
 		};
 		window._zeusShowLockedGrpcHint = false;
 		function customConfirm(message) {
@@ -12018,8 +12017,6 @@ ${COMMON_TOAST_HTML}
 		const DIALMODE_PRESETS = [
 			'Decoy222.auto.chatgpt.com',
 			'oob.0',
-			'oob.0,0',
-			'ttl.10',
 			...[
 				'kraken.com', 'phantom.app', 'earthlink.net', 'about.com', 'buydomains.com',
 				'scmp.com', 'ahrefs.com', 'nustargame.com', 'jhu.edu', 'mashable.com',
@@ -14504,7 +14501,7 @@ async function executeRocketCreate() {
 					const enableXhttp = userTransList.includes('xhttp');
 					const enableGrpc = userTransList.includes('grpc');
 					const userDialList = user.dial_mode ? window.parseDialModeList(user.dial_mode) : [];
-					const ssSupportedCard = !zeusIsPagesDomainHost(window.location ? window.location.hostname : '') && userDialList.length === 0;
+					const ssSupportedCard = userDialList.length === 0;
 					const wsVTCount = enableWs ? ((enableVless ? 1 : 0) + (enableTrojan ? 1 : 0)) : 0;
 					const wsSSCount = (enableWs && enableSS && ssSupportedCard) ? 1 : 0;
 					const httpProtoCount = (enableXhttp && enableVless ? 1 : 0) + (enableGrpc ? ((enableVless ? 1 : 0) + (enableTrojan ? 1 : 0)) : 0);
@@ -14921,17 +14918,16 @@ async function executeRocketCreate() {
 			styleSelectableCard('transport-card-grpc', grpcOn, ['border-fuchsia-500/80', 'dark:border-fuchsia-500/70', 'bg-fuchsia-50/40', 'dark:bg-fuchsia-950/25'], !vlessOn && !trojanOn, !isCustomDomain);
 			const ssMob = document.getElementById('ss-sub-mobile');
 			const ssDesk = document.getElementById('ss-sub-desktop');
-			const isPagesDomUi = typeof zeusIsPagesDomainHost === 'function' ? zeusIsPagesDomainHost(window.location ? window.location.hostname : '') : false;
 			if (ssMob) {
 				if (isSsSupported) {
 					ssMob.innerText = '';
 					ssMob.classList.add('hidden');
 				} else {
-					ssMob.innerText = isPagesDomUi ? '🔒 قفل (Pages)' : '🔒 با dialMode قفل';
+					ssMob.innerText = '🔒 با dialMode قفل';
 					ssMob.classList.remove('hidden');
 				}
 			}
-			if (ssDesk) ssDesk.innerText = isSsSupported ? 'پروتکل امن سبک' : (isPagesDomUi ? '🔒 روی pages.dev قفل' : '🔒 با dialMode ناسازگار');
+			if (ssDesk) ssDesk.innerText = isSsSupported ? 'پروتکل امن سبک' : '🔒 با dialMode ناسازگار';
 			const xhttpMob = document.getElementById('xhttp-sub-mobile');
 			const xhttpDesk = document.getElementById('xhttp-sub-desktop');
 			if (xhttpMob) xhttpMob.innerText = isXhttpSupported ? 'packet-up • 443' : '🔒 نیازمند DO';
@@ -15055,11 +15051,8 @@ async function executeRocketCreate() {
 				ssBanner.classList.add('ring-2', 'ring-red-500/80');
 				setTimeout(() => ssBanner.classList.remove('ring-2', 'ring-red-500/80'), 1400);
 			}
-			const isPagesDom = typeof zeusIsPagesDomainHost === 'function' ? zeusIsPagesDomainHost(window.location ? window.location.hostname : '') : false;
 			if (typeof showToast === 'function') {
-				showToast(isPagesDom
-					? '🔒 پروتکل Shadowsocks از dialMode پشتیبانی نمی‌کند و روی دامنه pages.dev مسدود می‌شود.'
-					: '🔒 پروتکل Shadowsocks با dialMode سازگار نیست؛ برای فعال کردن آن ابتدا dialMode را خاموش کنید.', 'error');
+				showToast('🔒 پروتکل Shadowsocks با dialMode سازگار نیست؛ برای فعال کردن آن ابتدا dialMode را خاموش کنید.', 'error');
 			}
 			return false;
 		};
@@ -16269,9 +16262,8 @@ function editUser(encodedUsername) {
 	const ssCb = document.getElementById('input-proto-ss');
 	const isVlessEdit = userConnType.includes('vless') || userConnType === 'vl' + 'e' + 'ss' || (!userConnType.includes('trojan') && !userConnType.includes('shadowsocks'));
 	const isTrojanEdit = userConnType.includes('trojan');
-	const isPagesDomEdit = typeof zeusIsPagesDomainHost === 'function' ? zeusIsPagesDomainHost(window.location ? window.location.hostname : '') : false;
 	const hasDialEditPre = Boolean(user.dial_mode && window.parseDialModeList && window.parseDialModeList(user.dial_mode).length > 0);
-	const isSsSupportedEdit = !isPagesDomEdit && !hasDialEditPre;
+	const isSsSupportedEdit = !hasDialEditPre;
 	const isSsEdit = isSsSupportedEdit && userConnType.includes('shadowsocks');
 	if (vlessCb) vlessCb.checked = isVlessEdit || (!isTrojanEdit && !isSsEdit);
 	if (trojanCb) trojanCb.checked = isTrojanEdit;
