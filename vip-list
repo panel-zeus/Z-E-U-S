@@ -1,15 +1,45 @@
 [
   {
-    "name": "AE.txt"
+    "name": "AT.txt"
+  },
+  {
+    "name": "AZ.txt"
   },
   {
     "name": "BE.txt"
   },
   {
+    "name": "BO.txt"
+  },
+  {
+    "name": "BR.txt"
+  },
+  {
+    "name": "BS.txt"
+  },
+  {
+    "name": "BY.txt"
+  },
+  {
+    "name": "BZ.txt"
+  },
+  {
     "name": "CA.txt"
   },
   {
+    "name": "CH.txt"
+  },
+  {
+    "name": "CL.txt"
+  },
+  {
+    "name": "CU.txt"
+  },
+  {
     "name": "DE.txt"
+  },
+  {
+    "name": "DO.txt"
   },
   {
     "name": "FI.txt"
@@ -24,16 +54,49 @@
     "name": "GL.txt"
   },
   {
+    "name": "GT.txt"
+  },
+  {
+    "name": "IE.txt"
+  },
+  {
+    "name": "IL.txt"
+  },
+  {
+    "name": "IQ.txt"
+  },
+  {
+    "name": "LB.txt"
+  },
+  {
+    "name": "LY.txt"
+  },
+  {
+    "name": "MA.txt"
+  },
+  {
+    "name": "MC.txt"
+  },
+  {
     "name": "MX.txt"
   },
   {
     "name": "NL.txt"
   },
   {
-    "name": "PL.txt"
+    "name": "NO.txt"
   },
   {
-    "name": "PR.txt"
+    "name": "OM.txt"
+  },
+  {
+    "name": "PA.txt"
+  },
+  {
+    "name": "PS.txt"
+  },
+  {
+    "name": "PY.txt"
   },
   {
     "name": "QA.txt"
@@ -42,7 +105,10 @@
     "name": "RO.txt"
   },
   {
-    "name": "SE.txt"
+    "name": "RU.txt"
+  },
+  {
+    "name": "SA.txt"
   },
   {
     "name": "TR.txt"

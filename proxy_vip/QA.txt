@@ -1,1 +1,1 @@
-http://NYx:NYx@104.207.90.32:40228
+socks5://Shr_Nhv:Shr_Nhv@mena.zeus-prx.tokenized.name:1105

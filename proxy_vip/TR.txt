@@ -1,1 +1,2 @@
+socks5://Shr_Nhv:Shr_Nhv@mena.zeus-prx.tokenized.name:1104
 socks5://ugrzcqqe:xeSWHMi4VLZL@83.119.137.24:2080

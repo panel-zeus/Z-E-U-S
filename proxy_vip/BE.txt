@@ -1,1 +1,2 @@
+socks5://Shr_Nhv:Shr_Nhv@two-eu.zeus-prx.tokenized.name:1104
 socks5://uxsvzxke:0mbifOc43044@213.189.9.132:1080
