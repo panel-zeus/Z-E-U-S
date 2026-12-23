@@ -49,7 +49,7 @@ const APP_RELEASES_CONFIG = [
 		targets: [{ id: "android-bettbox", match: [/^(?!.*lite).*universal.*\.apk$/i, /universal.*\.apk$/i, /arm64.*\.apk$/i, /\.apk$/i] }]
 	},
 	{
-		repo: "chen08209/FlClash",
+		repo: "concord-net/FlClash",
 		targets: [{ id: "android-flclash", match: [/universal.*\.apk$/i, /arm64.*\.apk$/i, /\.apk$/i] }]
 	},
 	{
@@ -16216,6 +16216,8 @@ function downloadZeusSource() {
 		function closeConfigCountWarning() { setModalState('config-count-warning-modal', false); }
 		function openConfigCountWarning() { setModalState('config-count-warning-modal', true); }
 		let pattNgReleasesLoaded = false;
+		let pattNgReleasesPromise = null;
+		let cachedAppReleasesData = null;
 		function applyPattNgReleases(data) {
 			if (!data || typeof data !== 'object') return;
 			document.querySelectorAll('a[data-app-id]').forEach(el => {
@@ -16234,6 +16236,15 @@ function downloadZeusSource() {
 			});
 		}
 		async function loadPattNgReleases() {
+			if (cachedAppReleasesData) {
+				applyPattNgReleases(cachedAppReleasesData);
+				return;
+			}
+			if (pattNgReleasesPromise) {
+				await pattNgReleasesPromise;
+				if (cachedAppReleasesData) applyPattNgReleases(cachedAppReleasesData);
+				return;
+			}
 			if (pattNgReleasesLoaded) return;
 			pattNgReleasesLoaded = true;
 			try {
@@ -16241,22 +16252,29 @@ function downloadZeusSource() {
 				if (cached) {
 					const parsed = JSON.parse(cached);
 					if (parsed && parsed.data && parsed.data['android-arasclient'] && (Date.now() - parsed.ts < 7200000)) {
-						applyPattNgReleases(parsed.data);
+						cachedAppReleasesData = parsed.data;
+						applyPattNgReleases(cachedAppReleasesData);
 						return;
 					}
 				}
 			} catch (e) { }
-			try {
-				const res = await fetch('/api/app-releases');
-				if (!res.ok) return;
-				const data = await res.json();
-				if (data && Object.keys(data).length > 0) {
-					applyPattNgReleases(data);
-					try {
-						localStorage.setItem('zeus_app_releases_v2', JSON.stringify({ ts: Date.now(), data }));
-					} catch (e) { }
+			pattNgReleasesPromise = (async () => {
+				try {
+					const res = await fetch('/api/app-releases');
+					if (!res.ok) return;
+					const data = await res.json();
+					if (data && Object.keys(data).length > 0) {
+						cachedAppReleasesData = data;
+						applyPattNgReleases(data);
+						try {
+							localStorage.setItem('zeus_app_releases_v2', JSON.stringify({ ts: Date.now(), data }));
+						} catch (e) { }
+					}
+				} catch (e) { } finally {
+					pattNgReleasesPromise = null;
 				}
-			} catch (e) { }
+			})();
+			await pattNgReleasesPromise;
 		}
 		function togglePattNgModal(show) {
 			if (show) loadPattNgReleases();
@@ -16327,6 +16345,7 @@ function downloadZeusSource() {
 			if (window.zeus_global_msg_version !== version && window.activeGlobalMsgVersion !== version) {
 				window.activeGlobalMsgVersion = version;
 				document.getElementById('global-message-content').innerHTML = content;
+				loadPattNgReleases();
 				setModalState('global-message-modal', true);
 				const oldBtn = document.getElementById('global-message-close-btn');
 				const newBtn = oldBtn.cloneNode(true);
@@ -16339,7 +16358,7 @@ function downloadZeusSource() {
 					window.activeGlobalMsgVersion = null;
 					setTimeout(() => checkLoopWarning(), 500);
 				});
-			} else if (window.zeus_global_msg_version === version) { checkLoopWarning(); }
+			} else if (window.zeus_global_msg_version === version) { loadPattNgReleases(); checkLoopWarning(); }
 		} catch (err) {
 		} finally {
 			window.isCheckingGlobalMessage = false;
@@ -18612,8 +18631,8 @@ const WORKER_DONATE_URL = "https://si-491177.taile4bcbb.ts.net/donate";
 						<a data-app-id="android-karing" href="https://github.com/KaringX/karing/releases/latest" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-gray-100 dark:border-amoled-border px-2 py-1.5 rounded text-[10px] font-semibold text-gray-700 dark:text-zinc-300 hover:border-green-400 dark:hover:border-green-500 transition shadow-sm"><span>Karing</span><span class="text-green-500 text-[12px]">📥</span></a>
 						<a data-app-id="android-exclave" href="https://github.com/ExclaveNetwork/Exclave/releases/latest" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-gray-100 dark:border-amoled-border px-2 py-1.5 rounded text-[10px] font-semibold text-gray-700 dark:text-zinc-300 hover:border-green-400 dark:hover:border-green-500 transition shadow-sm"><span>Exclave</span><span class="text-green-500 text-[12px]">📥</span></a>
 						<div class="h-px w-full bg-green-200 dark:bg-green-800/50 my-1"></div>
-						<a data-app-id="android-bettbox" href="https://github.com/appshubcc/Bettbox/releases" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-pink-300 dark:border-pink-800 px-2 py-1.5 rounded text-[10px] font-bold text-pink-700 dark:text-pink-400 hover:border-pink-500 dark:hover:border-pink-500 transition shadow-sm"><span>Bettbox (YAML)</span><span class="text-pink-500 text-[12px]">📥</span></a>
-						<a data-app-id="android-flclash" href="https://github.com/chen08209/FlClash/releases" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-pink-300 dark:border-pink-800 px-2 py-1.5 rounded text-[10px] font-bold text-pink-700 dark:text-pink-400 hover:border-pink-500 dark:hover:border-pink-500 transition shadow-sm"><span>FlClash (YAML)</span><span class="text-pink-500 text-[12px]">📥</span></a>
+						<a data-app-id="android-bettbox" href="https://github.com/appshubcc/Bettbox/releases/latest" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-pink-300 dark:border-pink-800 px-2 py-1.5 rounded text-[10px] font-bold text-pink-700 dark:text-pink-400 hover:border-pink-500 dark:hover:border-pink-500 transition shadow-sm"><span>Bettbox (YAML)</span><span class="text-pink-500 text-[12px]">📥</span></a>
+						<a data-app-id="android-flclash" href="https://github.com/concord-net/FlClash/releases/latest" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-pink-300 dark:border-pink-800 px-2 py-1.5 rounded text-[10px] font-bold text-pink-700 dark:text-pink-400 hover:border-pink-500 dark:hover:border-pink-500 transition shadow-sm"><span>FlClash (YAML)</span><span class="text-pink-500 text-[12px]">📥</span></a>
 					</div>
 				</div>
 				<div class="bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/50 dark:border-blue-800/30 rounded-md p-2.5">
@@ -18628,7 +18647,7 @@ const WORKER_DONATE_URL = "https://si-491177.taile4bcbb.ts.net/donate";
 						<a data-app-id="windows-hiddify" href="https://github.com/hiddify/hiddify-app/releases/latest/download/Hiddify-Windows-Setup-x64.exe" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-gray-100 dark:border-amoled-border px-2 py-1.5 rounded text-[10px] font-semibold text-gray-700 dark:text-zinc-300 hover:border-blue-400 dark:hover:border-blue-500 transition shadow-sm"><span>Hiddify</span><span class="text-blue-500 text-[12px]">📥</span></a>
 						<a data-app-id="windows-karing" href="https://github.com/KaringX/karing/releases/latest" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-gray-100 dark:border-amoled-border px-2 py-1.5 rounded text-[10px] font-semibold text-gray-700 dark:text-zinc-300 hover:border-blue-400 dark:hover:border-blue-500 transition shadow-sm"><span>Karing</span><span class="text-blue-500 text-[12px]">📥</span></a>
 						<div class="h-px w-full bg-blue-200 dark:bg-blue-800/50 my-1"></div>
-						<a data-app-id="windows-clashverge" href="https://github.com/clash-verge-rev/clash-verge-rev/releases" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-pink-300 dark:border-pink-800 px-2 py-1.5 rounded text-[10px] font-bold text-pink-700 dark:text-pink-400 hover:border-pink-500 dark:hover:border-pink-500 transition shadow-sm"><span>Clash Verge Rev (YAML)</span><span class="text-pink-500 text-[12px]">📥</span></a>
+						<a data-app-id="windows-clashverge" href="https://github.com/clash-verge-rev/clash-verge-rev/releases/latest" target="_blank" class="flex justify-between items-center bg-white dark:bg-amoled-card border border-pink-300 dark:border-pink-800 px-2 py-1.5 rounded text-[10px] font-bold text-pink-700 dark:text-pink-400 hover:border-pink-500 dark:hover:border-pink-500 transition shadow-sm"><span>Clash Verge Rev (YAML)</span><span class="text-pink-500 text-[12px]">📥</span></a>
 					</div>
 				</div>
 				<div class="bg-gray-50/50 dark:bg-zinc-800/30 border border-gray-200/50 dark:border-gray-700/50 rounded-md p-2.5">
