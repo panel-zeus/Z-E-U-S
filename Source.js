@@ -689,7 +689,7 @@ function obfuscateSourceForUpdate(sourceCode) {
 	const fixRegex = new RegExp("(?:const|let|var)\\s+UPDATE_" + "FIX\\s*=\\s*(['\"])([^'\"]+)\\1");
 	const verMatch = code.match(verRegex);
 	const fixMatch = code.match(fixRegex);
-	const versionStr = verMatch ? verMatch[2] : "2.5.0";
+	const versionStr = verMatch ? verMatch[2] : "2.5.1";
 	const updateFixStr = fixMatch ? fixMatch[2] : "constsCURRENT_VERSION='d.d.d'";
 	const xorKey1 = 198;
 	const xorKey2 = 124;
@@ -1930,7 +1930,7 @@ const Router = {
 		const isSubPath = url.pathname.startsWith("/sub/");
 		const offset = isYamlPath ? 6 : (isSubPath ? 5 : 6);
 		let subUser = safeDecodeURI(url.pathname.slice(offset));
-		const host = url.hostname;
+		const host = zeusResolveEffectiveHostname(request, url);
 		try {
 			const user = await env.DB.prepare("SELECT * FROM users WHERE username = ? COLLATE NOCASE OR uuid = ?").bind(subUser, subUser).first();
 			if (!user) {
@@ -1997,8 +1997,9 @@ const Router = {
 				hasCfTokenForPlat = Boolean(tokRow && tokRow.value);
 			} catch (_) { }
 		}
+		const effectivePanelHost = zeusResolveEffectiveHostname(request, reqUrl);
 		const zeusPlatformJson = JSON.stringify({
-			isCustomDomain: zeusIsCustomDomain(reqUrl.hostname),
+			isCustomDomain: zeusIsCustomDomain(effectivePanelHost),
 			isPages: platInfo.isPages,
 			hasXhttpDo: Boolean(env.ZEUS_XHTTP_DO),
 			hasCfToken: hasCfTokenForPlat,
@@ -2026,22 +2027,23 @@ const Router = {
 			const httpTransportsAllowed = env.HTTP_TRANSPORTS !== false && env.HTTP_TRANSPORTS !== "false";
 			const platInfoStatus = this.detectPanelPlatform(env, url);
 			const xhttpSupportedStatus = Boolean(env && env.ZEUS_XHTTP_DO);
+			const effectiveStatusHost = zeusResolveEffectiveHostname(request, url);
 			const reqUa = request.headers.get("User-Agent") || "";
 			const acceptHdr = (request.headers.get("Accept") || "").toLowerCase();
 			const isHiddifyUa = /hiddify/i.test(reqUa);
 			const isVpnSubUa = /(hiddify|v2ray|clash|mihomo|sing-box|singbox|karing|happ|nekobox|nekoray|pattn|pattng|aras|shadowrocket|streisand|loon|quantumult|stash|surge|flclash|matsuri|exclave|bettbox)/i.test(reqUa);
 			if (isVpnSubUa && !acceptHdr.includes("text/html")) {
 				try { USER_REQ_CACHE.set(user.username, (USER_REQ_CACHE.get(user.username) || 0) + 1); } catch (e) { }
-				const isClashOnlyUa = /(clash|mihomo|stash|flclash|surge)/i.test(reqUa) && !isHiddifyUa && !/v2ray|sing-box|singbox/i.test(reqUa);
-				if (isClashOnlyUa) return await SubscriptionService.generateYaml(user, url.hostname, httpTransportsAllowed, xhttpSupportedStatus);
-				return await SubscriptionService.generateText(user, url.hostname, httpTransportsAllowed, isHiddifyUa, xhttpSupportedStatus);
+				const isClashOnlyUa = /(clash|mihomo|stash|flclash|surge|bettbox)/i.test(reqUa) && !isHiddifyUa && !/v2ray|sing-box|singbox/i.test(reqUa);
+				if (isClashOnlyUa) return await SubscriptionService.generateYaml(user, effectiveStatusHost, httpTransportsAllowed, xhttpSupportedStatus);
+				return await SubscriptionService.generateText(user, effectiveStatusHost, httpTransportsAllowed, isHiddifyUa, xhttpSupportedStatus);
 			}
-			const subResponse = await SubscriptionService.generateText(user, url.hostname, httpTransportsAllowed, false, xhttpSupportedStatus);
+			const subResponse = await SubscriptionService.generateText(user, effectiveStatusHost, httpTransportsAllowed, false, xhttpSupportedStatus);
 			const subBase64 = await subResponse.text();
 			let plainLinks = "";
 			try { plainLinks = decodeURIComponent(escape(atob(subBase64))); } catch (e) { plainLinks = atob(subBase64); }
 			if (user.auto_rotate_ip === 1) {
-				user.ips = (await resolveUserIps(user, url.hostname)).join("\n");
+				user.ips = (await resolveUserIps(user, effectiveStatusHost)).join("\n");
 			}
 			const userIpsMap = GLOBAL_ACTIVE_IPS.get(user.username);
 			const liveIpCount = userIpsMap ? userIpsMap.size : 0;
@@ -2062,7 +2064,7 @@ const Router = {
 				ips: user.ips,
 				fingerprint: user.fingerprint || "chrome",
 				connection_type: user.connection_type || "vless",
-				transports: zeusResolveTransportsForHost(user.transports, user.connection_type, url.hostname, httpTransportsAllowed, xhttpSupportedStatus).join(","),
+				transports: zeusResolveTransportsForHost(user.transports, user.connection_type, effectiveStatusHost, httpTransportsAllowed, xhttpSupportedStatus).join(","),
 				user_proxy_iata: user.user_proxy_iata,
 				user_socks5: user.user_socks5,
 				user_proxy_ip: user.user_proxy_ip,
@@ -2079,7 +2081,7 @@ const Router = {
 			});
 			const subRelayOrigin = (await getSubRelayOrigin()).replace(/'/g, "");
 			const statusPlatformJson = JSON.stringify({
-				isCustomDomain: zeusIsCustomDomain(url.hostname),
+				isCustomDomain: zeusIsCustomDomain(effectiveStatusHost),
 				isPages: platInfoStatus.isPages,
 				hasXhttpDo: Boolean(env.ZEUS_XHTTP_DO),
 				hostname: platInfoStatus.hostname
@@ -2089,6 +2091,7 @@ const Router = {
 		<script>
 		setTimeout(() => {
 			const user = window.statusUser;
+			if (!user) return;
 			let proxyList = [];
 			try {
 				if (user.user_socks5 && user.user_socks5.trim().startsWith("[")) {
@@ -2103,7 +2106,10 @@ const Router = {
 				if (!proxyList.some(p => p === null || p === "")) proxyList.push(null);
 			} else { proxyList = proxyList.filter(p => p !== null && p !== ""); }
 			if (proxyList.length === 0) proxyList = [null];
+			let proxyFlagCache = {};
+			try { proxyFlagCache = JSON.parse(localStorage.getItem('proxy_flag_cache_v2') || '{}'); } catch(e) {}
 			function getFlag(code) {
+				if (typeof getFlagEmoji === "function") return getFlagEmoji(code);
 				if (!code || code === "UN") return "🌐";
 				if (String(code).trim().toUpperCase() === "SMART") {
 					return '<svg class="w-[1em] h-[1em] text-purple-500 inline-block" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>';
@@ -2118,10 +2124,11 @@ const Router = {
 				let item = proxyList[i];
 				let pStr = typeof item === "object" && item !== null ? item.proxy : item;
 				let cCode = typeof item === "object" && item !== null ? item.country : (!pStr ? (user.user_proxy_iata || "") : "");
-				let flagEmoji = getFlag(cCode);
-				if (!uniqueFlags.has(flagEmoji)) {
-					uniqueFlags.add(flagEmoji);
-					flagsHtml.push('<span class="text-[34px] leading-none mx-1" dir="ltr" style="forced-color-adjust:none;color-scheme:light;isolation:isolate;">' + flagEmoji + '</span>');
+				if (!cCode && pStr && proxyFlagCache[pStr]) cCode = proxyFlagCache[pStr];
+				let flagHtml = getFlag(cCode);
+				if (!uniqueFlags.has(flagHtml)) {
+					uniqueFlags.add(flagHtml);
+					flagsHtml.push('<span class="inline-flex items-center justify-center text-[30px] leading-none mx-1" dir="ltr" style="forced-color-adjust:none;color-scheme:light;isolation:isolate;">' + flagHtml + '</span>');
 				}
 			}
 			const flagEl = document.getElementById("display-flag");
@@ -2443,7 +2450,7 @@ const Router = {
 				const setData = await setRes.json().catch(() => ({}));
 				existingMigTag = setData?.result?.migrations?.tag || setData?.result?.migrations?.new_tag || setData?.result?.migration_tag || "";
 				const hubBindings = Array.isArray(setData?.result?.bindings) ? setData.result.bindings : [];
-				hasCurrentHubRev = hubBindings.some(b => b && b.name === "HUB_REV" && String(b.text || "") === "2");
+				hasCurrentHubRev = hubBindings.some(b => b && b.name === "HUB_REV" && String(b.text || "") === "3");
 			}
 		} catch (_) { }
 		if (nsId && hasCurrentHubRev) return nsId;
@@ -2453,7 +2460,7 @@ const Router = {
 			observability: { enabled: false },
 			bindings: [
 				{ type: "durable_object_namespace", name: "ZEUS_XHTTP_HUB", class_name: ZEUS_XHTTP_HUB_CLASS_NAME },
-				{ type: "plain_text", name: "HUB_REV", text: "2" }
+				{ type: "plain_text", name: "HUB_REV", text: "3" }
 			]
 		};
 		if (!nsId && existingMigTag !== "zeus_xhttp_hub_v1") {
@@ -2595,7 +2602,7 @@ const Router = {
 				if (!cfRes.ok || !cfData.success) {
 					return new Response(JSON.stringify({ error: "Invalid or expired Cloudflare token" }), { status: 401, headers: { "Content-Type": "application/json; charset=utf-8" }, });
 				}
-				const host = url.hostname;
+				const host = zeusResolveEffectiveHostname(request, url);
 				let isAuthorized = false;
 				if (host.endsWith(".pages.dev")) {
 					const hostParts = host.split(".");
@@ -3220,6 +3227,7 @@ const Router = {
 				const body = await readJsonBody(request);
 				if (body.settings && typeof body.settings === "object") {
 					for (const [k, v] of Object.entries(body.settings)) {
+						if (k === "cf_token" || k === "panel_password") continue;
 						await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").bind(k, String(v)).run();
 					}
 				}
@@ -3404,7 +3412,7 @@ const Router = {
 						}
 						return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
 					} else {
-						const { username: new_username, limit_gb, expiry_days, limit_req, ips, tls, port, fingerprint, ip_limit, block_porn, block_ads, frag_len, frag_int, advanced_frag, cipher_suites, tls_mask, ech, dial_mode, user_proxy_iata, user_socks5, user_proxy_ip, auto_reset_vol_days, auto_reset_req_days, auto_rotate_ip, rotate_time, ip_operator, ip_count, auto_rotate_user_proxy, start_on_first_connect, enable_direct, connection_type, protocols, transports } = body;
+						const { username: new_username, limit_gb, expiry_days, limit_req, ips, tls, port, fingerprint, ip_limit, block_porn, block_ads, frag_len, frag_int, advanced_frag, cipher_suites, tls_mask, ech, dial_mode, user_proxy_iata, user_socks5, user_proxy_ip, auto_reset_vol_days, auto_reset_req_days, auto_rotate_ip, rotate_time, ip_operator, ip_count, auto_rotate_user_proxy, start_on_first_connect, enable_direct, connection_type, protocols, transports, clientHost } = body;
 						if (new_username && new_username !== username) {
 							if (!/^[a-zA-Z0-9_-]+$/.test(new_username)) {
 								return new Response(JSON.stringify({ error: "نام کاربری جدید غیرمجاز است" }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
@@ -3430,11 +3438,12 @@ const Router = {
 						const platInfoPut = this.detectPanelPlatform(env, url);
 						const isPagesApiPut = platInfoPut.isPages || zeusIsPagesHost(url.hostname);
 						const xhttpApiAllowedPut = !isPagesApiPut || Boolean(env && env.ZEUS_XHTTP_DO);
+						const effectiveApiHostPut = zeusResolveEffectiveHostname(request, url, clientHost);
 						let finalConnType = undefined;
 						if (protocols && Array.isArray(protocols) && protocols.length > 0) {
 							finalConnType = protocols.join(",");
 						} else if (connection_type) { finalConnType = connection_type; }
-						if (!zeusIsCustomDomain(url.hostname) && transports !== undefined && /\bgrpc\b/i.test(Array.isArray(transports) ? transports.join(",") : String(transports || ""))) {
+						if (!zeusIsCustomDomain(effectiveApiHostPut) && transports !== undefined && /\bgrpc\b/i.test(Array.isArray(transports) ? transports.join(",") : String(transports || ""))) {
 							return new Response(JSON.stringify({ error: "امکان فعال‌سازی gRPC روی دامنه‌های پیش‌فرض (workers.dev / pages.dev) وجود ندارد. لطفاً دامنه شخصی متصل کرده، با همان دامنه وارد پنل شوید و در کلودفلر گزینه Network → gRPC را روشن کنید." }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
 						}
 						const rawTransPutStr = Array.isArray(transports) ? transports.join(",") : String(transports || "");
@@ -3458,7 +3467,7 @@ const Router = {
 							effectiveConnPut = filteredProtosPut.join(",");
 							if (finalConnType !== undefined) finalConnType = effectiveConnPut;
 						}
-						const finalTransportsPut = zeusResolveTransportsForHost(transports !== undefined ? transports : (existingUser && existingUser.transports ? existingUser.transports : "ws"), effectiveConnPut, url.hostname, true, xhttpApiAllowedPut).join(",");
+						const finalTransportsPut = zeusResolveTransportsForHost(transports !== undefined ? transports : (existingUser && existingUser.transports ? existingUser.transports : "ws"), effectiveConnPut, effectiveApiHostPut, true, xhttpApiAllowedPut).join(",");
 						const { port: finalPortPut, tls: finalTlsPut } = zeusEnsureHttp443Port(port, tls, finalTransportsPut);
 						const finalAutoRotateIpPut = finalDialModePut ? 0 : (auto_rotate_ip ? 1 : 0);
 						await env.DB.prepare("UPDATE users SET username = ?, limit_gb = ?, expiry_days = ?, limit_req = ?, ips = ?, tls = ?, port = ?, fingerprint = ?, max_connections = ?, ip_limit = ?, block_porn = ?, block_ads = ?, frag_len = ?, frag_int = ?, advanced_frag = ?, cipher_suites = ?, tls_mask = ?, ech = ?, dial_mode = ?, user_proxy_iata = ?, user_socks5 = ?, user_proxy_ip = ?, auto_reset_vol_days = ?, auto_reset_req_days = ?, auto_rotate_ip = ?, rotate_time = ?, ip_operator = ?, ip_count = ?, auto_rotate_user_proxy = ?, start_on_first_connect = ?, enable_direct = ?, connection_type = CASE WHEN ? IS NOT NULL THEN ? ELSE connection_type END, transports = ?, trojan_hash = COALESCE(trojan_hash, ?) WHERE username = ?")
@@ -3587,7 +3596,7 @@ const Router = {
 					}
 				}
 				if (request.method === "POST") {
-					const { username, uuid, limit_gb, expiry_days, limit_req, ips, tls, port, fingerprint, ip_limit, used_gb, used_req, created_at, is_active, block_porn, block_ads, frag_len, frag_int, advanced_frag, cipher_suites, tls_mask, ech, dial_mode, user_proxy_iata, user_socks5, user_proxy_ip, auto_reset_vol_days, auto_reset_req_days, auto_rotate_ip, rotate_time, ip_operator, ip_count, auto_rotate_user_proxy, start_on_first_connect, enable_direct, connection_type, protocols, transports } = await readJsonBody(request);
+					const { username, uuid, limit_gb, expiry_days, limit_req, ips, tls, port, fingerprint, ip_limit, used_gb, used_req, created_at, is_active, block_porn, block_ads, frag_len, frag_int, advanced_frag, cipher_suites, tls_mask, ech, dial_mode, user_proxy_iata, user_socks5, user_proxy_ip, auto_reset_vol_days, auto_reset_req_days, last_reset_vol_time, last_reset_req_time, auto_rotate_ip, rotate_time, ip_operator, ip_count, last_rotate_time, auto_rotate_user_proxy, start_on_first_connect, first_connection_time, enable_direct, connection_type, protocols, transports, clientHost, from_backup } = await readJsonBody(request);
 					if (!username) {
 						return new Response(JSON.stringify({ error: "نام کاربری اجباری است" }), { status: 400, headers: { "Content-Type": "application/json" } });
 					}
@@ -3621,15 +3630,16 @@ const Router = {
 						const platInfoPost = this.detectPanelPlatform(env, url);
 						const isPagesApiPost = platInfoPost.isPages || zeusIsPagesHost(url.hostname);
 						const xhttpApiAllowedPost = !isPagesApiPost || Boolean(env && env.ZEUS_XHTTP_DO);
+						const effectiveApiHostPost = zeusResolveEffectiveHostname(request, url, clientHost);
 						let finalConnType = "vless";
 						if (protocols && Array.isArray(protocols) && protocols.length > 0) {
 							finalConnType = protocols.join(",");
 						} else if (connection_type) { finalConnType = connection_type; }
-						if (!zeusIsCustomDomain(url.hostname) && transports !== undefined && /\bgrpc\b/i.test(Array.isArray(transports) ? transports.join(",") : String(transports || ""))) {
+						if (!from_backup && !zeusIsCustomDomain(effectiveApiHostPost) && transports !== undefined && /\bgrpc\b/i.test(Array.isArray(transports) ? transports.join(",") : String(transports || ""))) {
 							return new Response(JSON.stringify({ error: "امکان فعال‌سازی gRPC روی دامنه‌های پیش‌فرض (workers.dev / pages.dev) وجود ندارد. لطفاً دامنه شخصی متصل کرده، با همان دامنه وارد پنل شوید و در کلودفلر گزینه Network → gRPC را روشن کنید." }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
 						}
 						const rawTransPostStr = Array.isArray(transports) ? transports.join(",") : String(transports || "");
-						if (!xhttpApiAllowedPost && transports !== undefined && /\bxhttp\b/i.test(rawTransPostStr) && !/\b(ws|grpc)\b/i.test(rawTransPostStr)) {
+						if (!from_backup && !xhttpApiAllowedPost && transports !== undefined && /\bxhttp\b/i.test(rawTransPostStr) && !/\b(ws|grpc)\b/i.test(rawTransPostStr)) {
 							return new Response(JSON.stringify({ error: "بستر XHTTP روی این پنل Pages هنوز به Durable Object (ZEUS_XHTTP_DO) متصل نیست. لطفاً ابتدا از دکمه فعال‌سازی XHTTP یا آپدیت پنل از ربات استفاده کنید." }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
 						}
 						const trojanHash = sha224Pure(finalUuid);
@@ -3641,11 +3651,15 @@ const Router = {
 							}
 							finalConnType = filteredProtosPost.join(",");
 						}
-						const finalTransportsPost = zeusResolveTransportsForHost(transports, finalConnType, url.hostname, true, xhttpApiAllowedPost).join(",");
+						const finalTransportsPost = zeusResolveTransportsForHost(transports, finalConnType, effectiveApiHostPost, true, xhttpApiAllowedPost).join(",");
 						const { port: finalPortPost, tls: finalTlsPost } = zeusEnsureHttp443Port(port, tls, finalTransportsPost);
 						const finalAutoRotateIpPost = finalDialModePost ? 0 : (auto_rotate_ip ? 1 : 0);
+						const finalLastResetVolTime = (from_backup && last_reset_vol_time) ? Number(last_reset_vol_time) : todayUtc;
+						const finalLastResetReqTime = (from_backup && last_reset_req_time) ? Number(last_reset_req_time) : todayUtc;
+						const finalLastRotateTime = (from_backup && last_rotate_time) ? Number(last_rotate_time) : nowTime;
+						const finalFirstConnTime = (from_backup && first_connection_time) ? Number(first_connection_time) : null;
 						await env.DB.prepare("INSERT INTO users (username, uuid, limit_gb, expiry_days, limit_req, ips, connection_type, transports, tls, port, fingerprint, max_connections, ip_limit, used_gb, used_req, created_at, is_active, block_porn, block_ads, frag_len, frag_int, advanced_frag, cipher_suites, tls_mask, ech, dial_mode, user_proxy_iata, user_socks5, user_proxy_ip, auto_reset_vol_days, auto_reset_req_days, last_reset_vol_time, last_reset_req_time, auto_rotate_ip, rotate_time, ip_operator, ip_count, last_rotate_time, auto_rotate_user_proxy, start_on_first_connect, first_connection_time, trojan_hash, enable_direct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-							.bind(username, finalUuid, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, finalConnType, finalTransportsPost, finalTlsPost, finalPortPost, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, finalUsedGb, finalUsedReq, finalCreatedAt, finalIsActive, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, finalDialModePost, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, todayUtc, todayUtc, finalAutoRotateIpPost, rotate_time || 0, ip_operator || "all", ip_count || 20, nowTime, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, null, trojanHash, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1)
+							.bind(username, finalUuid, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, finalConnType, finalTransportsPost, finalTlsPost, finalPortPost, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, finalUsedGb, finalUsedReq, finalCreatedAt, finalIsActive, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, finalDialModePost, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, finalLastResetVolTime, finalLastResetReqTime, finalAutoRotateIpPost, rotate_time || 0, ip_operator || "all", ip_count || 20, finalLastRotateTime, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, finalFirstConnTime, trojanHash, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1)
 							.run();
 						const createdUser = await env.DB.prepare("SELECT * FROM users WHERE username = ?").bind(username).first().catch(() => null);
 						return new Response(JSON.stringify({ success: true, user: createdUser || undefined }), { headers: { "Content-Type": "application/json" } });
@@ -4036,16 +4050,16 @@ const SubscriptionService = {
 								const tlsParams = isTlsPort ? ("&insecure=0&fp=" + fp + "&allowInsecure=0&sni=" + host) : "";
 								const dmSuffix = (activeDialList.length > 1 && dialItem) ? ` | ${itemDom || dialItem}` : "";
 								if (enableVless) {
-									const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | VLESS | WS | " + portStr + echSuffix + dmSuffix;
+									const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | VLESS-WS" + echSuffix + dmSuffix;
 									nodeLinks.push("vl" + "e" + "ss://" + user.uuid + "@" + safeIp + ":" + portStr + "?path=" + proxy.currentDynPath + "&security=" + tlsVal + "&encryption=none&host=" + host + "&type=ws" + tlsParams + userFrag + "#" + encodeURIComponent(remark));
 								}
 								if (enableTrojan) {
-									const trojanRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | Trojan | WS | " + portStr + echSuffix + dmSuffix;
+									const trojanRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | Trojan-WS" + echSuffix + dmSuffix;
 									nodeLinks.push("trojan://" + user.uuid + "@" + safeIp + ":" + portStr + "?path=" + proxy.currentDynPath + "&security=" + tlsVal + "&host=" + host + "&type=ws" + tlsParams + userFrag + "#" + encodeURIComponent(trojanRemark));
 								}
 							});
 							if (enableSS && ssSupported) {
-								const ssRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | SS | WS | " + portStr + echSuffix;
+								const ssRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | SS-WS" + echSuffix;
 								const methodPass = btoa("aes-256-gcm:" + user.uuid);
 								let pluginOpts = "v2ray-plugin;mode=websocket;mux=0;host=" + host + ";path=" + decodeURIComponent(proxy.currentDynPath) + (isTlsPort ? ";tls" : "");
 								let pluginStr = encodeURIComponent(pluginOpts);
@@ -4058,9 +4072,9 @@ const SubscriptionService = {
 		}
 		if (enableXhttp || enableGrpc) {
 			const httpPairs = [];
-			if (enableXhttp && enableVless) httpPairs.push({ protocol: "vless", transport: "xhttp", label: "VLESS | XHTTP" });
-			if (enableGrpc && enableVless) httpPairs.push({ protocol: "vless", transport: "grpc", label: "VLESS | gRPC" });
-			if (enableGrpc && enableTrojan) httpPairs.push({ protocol: "trojan", transport: "grpc", label: "Trojan | gRPC" });
+			if (enableXhttp && enableVless) httpPairs.push({ protocol: "vless", transport: "xhttp", label: "VLESS-XHTTP" });
+			if (enableGrpc && enableVless) httpPairs.push({ protocol: "vless", transport: "grpc", label: "VLESS-gRPC" });
+			if (enableGrpc && enableTrojan) httpPairs.push({ protocol: "trojan", transport: "grpc", label: "Trojan-gRPC" });
 			if (httpPairs.length > 0) {
 				ips.forEach((rawIp) => {
 					let ip = String(rawIp).trim();
@@ -4110,7 +4124,7 @@ const SubscriptionService = {
 									const transportParams = pair.transport === "xhttp"
 										? ("path=" + encodeURIComponent(httpPath) + "&mode=packet-up")
 										: ("serviceName=" + encodeURIComponent(serviceName) + "&authority=" + encodeURIComponent(host) + "&mode=gun");
-									const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | " + pair.label + " | 443" + echSuffix + dmSuffix;
+									const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | " + pair.label + echSuffix + dmSuffix;
 									nodeLinks.push(scheme + "://" + user.uuid + "@" + safeIp + ":443?" + transportParams + "&security=tls" + encPart + "&host=" + host + "&type=" + pair.transport + "&alpn=h2&insecure=0&fp=" + fp + "&allowInsecure=0&sni=" + host + userFrag + "#" + encodeURIComponent(remark));
 								});
 							});
@@ -4270,6 +4284,8 @@ const SubscriptionService = {
 		let yamlProxies = [];
 		let proxyNames = [];
 		let nameCounter = {};
+		const rawYamlFp = String(user.fingerprint || "chrome").trim().toLowerCase();
+		const yamlWsFp = (!rawYamlFp || rawYamlFp === "unsafe") ? "chrome" : rawYamlFp;
 		if (enableWs) {
 			ips.forEach((rawIp) => {
 				let ip = String(rawIp).trim();
@@ -4284,14 +4300,14 @@ const SubscriptionService = {
 						let baseName = "ZEUS | " + proxy.flagEmoji + " | " + user.username;
 						if (enableVless) {
 							nameCounter[baseName] = (nameCounter[baseName] || 0) + 1;
-							let uniqueName = baseName + " | VLESS | WS | " + portStr + " " + nameCounter[baseName];
+							let uniqueName = baseName + " | VLESS-WS " + nameCounter[baseName];
 							proxyNames.push(uniqueName);
 							let pObj = "  - name: " + JSON.stringify(uniqueName) + "\n" +
 								"    type: vless\n" +
 								"    server: " + yamlIp + "\n" +
 								"    port: " + portStr + "\n" +
 								"    uuid: " + user.uuid + "\n" +
-								"    udp: true\n" +
+								"    udp: false\n" +
 								"    network: ws\n" +
 								"    ws-opts:\n" +
 								"      max-early-data: 2560\n" +
@@ -4300,35 +4316,34 @@ const SubscriptionService = {
 								"      headers:\n" +
 								"        Host: " + JSON.stringify(host) + "\n";
 							if (isTlsPort) {
-								pObj += "    tls: true\n    servername: " + JSON.stringify(host) + "\n    skip-cert-verify: false\n";
+								pObj += "    tls: true\n    client-fingerprint: " + JSON.stringify(yamlWsFp) + "\n    servername: " + JSON.stringify(host) + "\n    skip-cert-verify: false\n";
 							}
 							yamlProxies.push(pObj);
 						}
-						if (enableTrojan) {
+						if (enableTrojan && isTlsPort) {
 							nameCounter[baseName] = (nameCounter[baseName] || 0) + 1;
-							let uniqueName = baseName + " | Trojan | WS | " + portStr + " " + nameCounter[baseName];
+							let uniqueName = baseName + " | Trojan-WS " + nameCounter[baseName];
 							proxyNames.push(uniqueName);
 							let pObj = "  - name: " + JSON.stringify(uniqueName) + "\n" +
 								"    type: trojan\n" +
 								"    server: " + yamlIp + "\n" +
 								"    port: " + portStr + "\n" +
 								"    password: " + JSON.stringify(user.uuid || "") + "\n" +
-								"    udp: true\n" +
+								"    udp: false\n" +
 								"    network: ws\n" +
 								"    ws-opts:\n" +
 								"      max-early-data: 2560\n" +
 								"      early-data-header-name: Sec-WebSocket-Protocol\n" +
 								"      path: " + JSON.stringify(proxy.currentDynPath) + "\n" +
 								"      headers:\n" +
-								"        Host: " + JSON.stringify(host) + "\n";
-							if (isTlsPort) {
-								pObj += "    skip-cert-verify: false\n    sni: " + JSON.stringify(host) + "\n";
-							}
+								"        Host: " + JSON.stringify(host) + "\n" +
+								"    client-fingerprint: " + JSON.stringify(yamlWsFp) + "\n" +
+								"    skip-cert-verify: false\n    sni: " + JSON.stringify(host) + "\n";
 							yamlProxies.push(pObj);
 						}
 						if (enableSS && ssSupportedYaml) {
 							nameCounter[baseName] = (nameCounter[baseName] || 0) + 1;
-							let uniqueName = baseName + " | SS | WS | " + portStr + " " + nameCounter[baseName];
+							let uniqueName = baseName + " | SS-WS " + nameCounter[baseName];
 							proxyNames.push(uniqueName);
 							let pObj = "  - name: " + JSON.stringify(uniqueName) + "\n" +
 								"    type: ss\n" +
@@ -4353,9 +4368,9 @@ const SubscriptionService = {
 		}
 		if (enableXhttp || enableGrpc) {
 			const httpPairs = [];
-			if (enableXhttp && enableVless) httpPairs.push({ protocol: "vless", transport: "xhttp", label: "VLESS | XHTTP" });
-			if (enableGrpc && enableVless) httpPairs.push({ protocol: "vless", transport: "grpc", label: "VLESS | gRPC" });
-			if (enableGrpc && enableTrojan) httpPairs.push({ protocol: "trojan", transport: "grpc", label: "Trojan | gRPC" });
+			if (enableXhttp && enableVless) httpPairs.push({ protocol: "vless", transport: "xhttp", label: "VLESS-XHTTP" });
+			if (enableGrpc && enableVless) httpPairs.push({ protocol: "vless", transport: "grpc", label: "VLESS-gRPC" });
+			if (enableGrpc && enableTrojan) httpPairs.push({ protocol: "trojan", transport: "grpc", label: "Trojan-gRPC" });
 			if (httpPairs.length > 0) {
 				ips.forEach((rawIp) => {
 					let ip = String(rawIp).trim();
@@ -4373,7 +4388,7 @@ const SubscriptionService = {
 							const httpPath = basePath + "/" + pair.transport + locPart;
 							const serviceName = httpPath.slice(1);
 							nameCounter[baseName] = (nameCounter[baseName] || 0) + 1;
-							const uniqueName = baseName + " | " + pair.label + " | 443 " + nameCounter[baseName];
+							const uniqueName = baseName + " | " + pair.label + " " + nameCounter[baseName];
 							proxyNames.push(uniqueName);
 							yamlProxies.push(zeusHttpYamlNode(user, host, ip, {
 								protocol: pair.protocol,
@@ -4605,6 +4620,30 @@ function zeusIsCustomDomain(hostname) {
 	if (h === "pages.dev" || h.endsWith(".pages.dev")) return false;
 	return true;
 }
+function zeusResolveEffectiveHostname(request, url, explicitHost = "") {
+	const sanitize = (raw) => {
+		const h = String(raw || "").trim().toLowerCase().replace(/^\[|\]$/g, "").split(":")[0];
+		return /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(h) ? h : "";
+	};
+	const candidates = [];
+	if (explicitHost) candidates.push(sanitize(explicitHost));
+	if (request && request.headers) {
+		const xPanelHost = request.headers.get("X-Zeus-Panel-Host");
+		if (xPanelHost) candidates.push(sanitize(xPanelHost));
+		const xFwdHost = request.headers.get("X-Forwarded-Host");
+		if (xFwdHost) candidates.push(sanitize(xFwdHost.split(",")[0]));
+		for (const hdr of ["Origin", "Referer"]) {
+			const val = request.headers.get(hdr);
+			if (val) {
+				try { candidates.push(sanitize(new URL(val).hostname)); } catch (_) { }
+			}
+		}
+	}
+	for (const c of candidates) {
+		if (c && zeusIsCustomDomain(c)) return c;
+	}
+	return url.hostname;
+}
 const ZEUS_XHTTP_HUB_SCRIPT_NAME = "zeus-xhttp-hub";
 const ZEUS_XHTTP_HUB_CLASS_NAME = "ZeusXhttpHub";
 const ZEUS_XHTTP_HUB_CODE = `${"im"}port { DurableObject } from "cloudflare:workers";
@@ -4615,57 +4654,42 @@ ${"ex"}port class ZeusXhttpHub extends DurableObject {
     this.closeStatus = 410;
     this.uplinkAttached = false;
     this.ctrl = null;
-    this.ws = null;
     this.ended = false;
     this.nextSeq = 0;
     this.pending = new Map();
     this.bufferedBytes = 0;
     this.firstPendingAt = 0;
-    const sockets = ctx && typeof ctx.getWebSockets === "function" ? ctx.getWebSockets() : [];
-    if (sockets.length > 0) {
-      this.ws = sockets[sockets.length - 1];
-      this.uplinkAttached = true;
-      const att = typeof this.ws.deserializeAttachment === "function" ? this.ws.deserializeAttachment() : null;
-      if (att && typeof att === "object") {
-        this.state = att.s || 1;
-        this.closeStatus = att.c || 410;
-        this.nextSeq = Number.isInteger(att.n) ? att.n : 0;
-      }
-      if (sockets.length > 1) {
-        for (let i = 0; i < sockets.length - 1; i++) {
-          try { sockets[i].close(1000, "replaced"); } catch (_) {}
-        }
-      }
-    }
+    this.idleTimer = null;
   }
-  syncAttachment() {
-    if (this.ws && typeof this.ws.serializeAttachment === "function") {
-      try {
-        this.ws.serializeAttachment({ s: this.state, c: this.closeStatus, n: this.nextSeq });
-      } catch (_) {}
+  resetIdle(ms = 90000) {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (this.state !== 1) return;
+    this.idleTimer = setTimeout(() => this.finish(408), ms);
+    if (this.idleTimer && typeof this.idleTimer.unref === "function") {
+      try { this.idleTimer.unref(); } catch (_) {}
     }
   }
   finish(status = 410) {
     if (this.state === 3) return;
     this.state = 3;
     this.closeStatus = status || 410;
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
     this.pending.clear();
     this.bufferedBytes = 0;
     this.firstPendingAt = 0;
-    if (this.ws) {
-      this.syncAttachment();
-      const sock = this.ws;
-      this.ws = null;
-      try { sock.close(1000, "done"); } catch (_) {}
-    }
     if (!this.ended && this.ctrl) {
       this.ended = true;
       try { this.ctrl.close(); } catch (_) {}
     }
   }
   drain() {
-    if (this.ended || this.state !== 1) return;
-    if (!this.ws && !this.ctrl) return;
+    if (this.ended || !this.ctrl || this.state !== 1) return;
     let progressed = false;
     while (this.pending.has(this.nextSeq)) {
       const pkt = this.pending.get(this.nextSeq);
@@ -4674,44 +4698,20 @@ ${"ex"}port class ZeusXhttpHub extends DurableObject {
       this.bufferedBytes = Math.max(0, this.bufferedBytes - pkt.byteLength);
       progressed = true;
       if (pkt.byteLength > 0) {
-        if (this.ws) {
-          try { this.ws.send(pkt); } catch (_) { this.finish(499); return; }
-        } else if (this.ctrl) {
-          try { this.ctrl.enqueue(pkt); } catch (_) { this.finish(499); return; }
-        }
+        try { this.ctrl.enqueue(pkt); } catch (_) { this.finish(499); return; }
       }
     }
     if (this.pending.size === 0) this.firstPendingAt = 0;
-    if (progressed && this.ws) this.syncAttachment();
-  }
-  async webSocketClose(ws) {
-    if (!this.ws || this.ws === ws) this.finish(410);
-  }
-  async webSocketError(ws) {
-    if (!this.ws || this.ws === ws) this.finish(499);
+    if (progressed) this.resetIdle(90000);
   }
   async fetch(request) {
     const url = new URL(request.url);
     const p = url.pathname;
-    if (request.method === "GET" && p === "/hub/ws") {
-      if (this.state === 3) return new Response("Closed", { status: this.closeStatus });
-      if (this.uplinkAttached || this.ws) return new Response("Downlink already attached", { status: 409 });
-      if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
-        return new Response("Upgrade required", { status: 426 });
-      }
-      const pair = new WebSocketPair();
-      const [client, server] = Object.values(pair);
-      this.ctx.acceptWebSocket(server);
-      this.ws = server;
-      this.uplinkAttached = true;
-      this.syncAttachment();
-      this.drain();
-      return new Response(null, { status: 101, webSocket: client });
-    }
     if (request.method === "GET" && p === "/hub/uplink") {
       if (this.state === 3) return new Response("Closed", { status: this.closeStatus });
       if (this.uplinkAttached) return new Response("Downlink already attached", { status: 409 });
       this.uplinkAttached = true;
+      this.resetIdle(90000);
       const self = this;
       const body = new ReadableStream({
         start(c) { self.ctrl = c; self.drain(); },
@@ -4742,6 +4742,7 @@ ${"ex"}port class ZeusXhttpHub extends DurableObject {
         return new Response("Too large", { status: 413 });
       }
       if (!this.uplinkAttached && !this.firstPendingAt) this.firstPendingAt = Date.now();
+      this.resetIdle(this.uplinkAttached ? 90000 : 15000);
       if (!this.pending.has(seq)) {
         this.pending.set(seq, raw);
         this.bufferedBytes += raw.byteLength;
@@ -4985,9 +4986,11 @@ function createZeusHttpTransport(request, grpc, opts = {}) {
 			try { outputController.close(); } catch (_) { }
 		}
 	}
+	const idleTimeoutMs = isPacketUp ? 45000 : 180000;
+	const drainTimeoutMs = isPacketUp ? 15000 : 180000;
 	function refreshIdle() {
 		clearTimeout(idleTimer);
-		if (state === 1) idleTimer = setTimeout(() => finish(new Error("HTTP tunnel idle timeout"), 408), 180000);
+		if (state === 1) idleTimer = setTimeout(() => finish(new Error("HTTP tunnel idle timeout"), 408), idleTimeoutMs);
 	}
 	function finish(error = null, status = 403) {
 		if (state === 3) {
@@ -5024,7 +5027,7 @@ function createZeusHttpTransport(request, grpc, opts = {}) {
 		} else {
 			wakeWriters(new Error("HTTP tunnel closed"));
 			drain();
-			if (!outputEnded) idleTimer = setTimeout(() => finish(new Error("HTTP response drain timeout"), 408), 180000);
+			if (!outputEnded) idleTimer = setTimeout(() => finish(new Error("HTTP response drain timeout"), 408), drainTimeoutMs);
 		}
 		void emit("close", { code: error ? 1011 : 1000 }).catch(() => { });
 	}
@@ -5192,71 +5195,20 @@ async function handleZeusPagesXhttpHub(request, env, ctx, httpMatch, stub) {
 	if (ZEUS_HTTP_ACTIVE >= ZEUS_HTTP_MAX_ACTIVE) {
 		return new Response("Tunnel capacity reached", { status: 503 });
 	}
-	let customBody = null;
-	let closeHub = null;
-	let wsRes = null;
-	try {
-		wsRes = await stub.fetch(new Request("https://hub.internal/hub/ws", { headers: { Upgrade: "websocket" } }));
-	} catch (_) { }
-	if (wsRes && wsRes.status === 101 && wsRes.webSocket) {
-		const hubWs = wsRes.webSocket;
-		hubWs.accept();
-		let streamClosed = false;
-		const closeWs = () => {
-			if (streamClosed) return;
-			streamClosed = true;
-			try { hubWs.close(1000, "done"); } catch (_) { }
-		};
-		customBody = new ReadableStream({
-			start(controller) {
-				hubWs.addEventListener("message", (ev) => {
-					if (streamClosed) return;
-					const d = ev.data;
-					if (d instanceof ArrayBuffer) {
-						if (d.byteLength > 0) controller.enqueue(new Uint8Array(d));
-					} else if (ArrayBuffer.isView(d)) {
-						if (d.byteLength > 0) controller.enqueue(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
-					} else if (typeof d === "string" && d.length > 0) {
-						controller.enqueue(TEXT_ENCODER.encode(d));
-					}
-				});
-				hubWs.addEventListener("close", () => {
-					if (streamClosed) return;
-					streamClosed = true;
-					try { controller.close(); } catch (_) { }
-				});
-				hubWs.addEventListener("error", () => {
-					if (streamClosed) return;
-					streamClosed = true;
-					try { controller.error(new Error("Hub WebSocket closed")); } catch (_) { }
-				});
-			},
-			cancel() { closeWs(); }
+	const hubRes = await stub.fetch(new Request("https://hub.internal/hub/uplink", { method: "GET" }));
+	if (!hubRes.ok || !hubRes.body) {
+		return new Response(await hubRes.text().catch(() => "Tunnel error"), {
+			status: hubRes.status || 503,
+			headers: { "Cache-Control": "no-store" }
 		});
-		closeHub = () => closeWs();
-	} else {
-		if (wsRes && wsRes.status && wsRes.status !== 404 && wsRes.status !== 426 && wsRes.status !== 501) {
-			return new Response(await wsRes.text().catch(() => "Tunnel error"), {
-				status: wsRes.status,
-				headers: { "Cache-Control": "no-store" }
-			});
-		}
-		const hubRes = await stub.fetch(new Request("https://hub.internal/hub/uplink", { method: "GET" }));
-		if (!hubRes.ok || !hubRes.body) {
-			return new Response(await hubRes.text().catch(() => "Tunnel error"), {
-				status: hubRes.status || 503,
-				headers: { "Cache-Control": "no-store" }
-			});
-		}
-		customBody = hubRes.body;
-		closeHub = (st) => {
-			const p = stub.fetch(new Request("https://hub.internal/hub/close?status=" + (st || 410), { method: "POST" })).catch(() => { });
-			if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
-		};
 	}
+	const closeHub = (st) => {
+		const p = stub.fetch(new Request("https://hub.internal/hub/close?status=" + (st || 410), { method: "POST" })).catch(() => { });
+		if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+	};
 	const transport = createZeusHttpTransport(request, false, {
 		isPacketUp: true,
-		customBody,
+		customBody: hubRes.body,
 		externalSignal: request.signal,
 		onFinish: (_err, st) => closeHub(st)
 	});
@@ -8366,15 +8318,31 @@ const COMMON_SHARED_FUNCS_JS = `
 			if (cc.length !== 2) return '🌐';
 			try { return String.fromCodePoint(...cc.split('').map(char => 127397 + char.charCodeAt(0))); } catch (e) { return '🌐'; }
 		}
-		function downloadQrCode() {
+		async function downloadQrCode() {
 			const container = document.getElementById('qrcode-container');
 			if (!container) return;
 			const canvas = container.querySelector('canvas');
 			const img = container.querySelector('img');
 			let dataUrl = '';
+			let revokeUrl = '';
 			if (canvas) {
 				dataUrl = canvas.toDataURL("image/png");
-			} else if (img && img.src) { dataUrl = img.src; }
+			} else if (img && img.src) {
+				if (img.src.startsWith('data:') || img.src.startsWith('blob:')) {
+					dataUrl = img.src;
+				} else {
+					try {
+						const res = await fetch(img.src);
+						if (!res.ok) throw new Error('fetch_failed');
+						const blob = await res.blob();
+						revokeUrl = URL.createObjectURL(blob);
+						dataUrl = revokeUrl;
+					} catch (e) {
+						window.open(img.src, '_blank');
+						return;
+					}
+				}
+			}
 			if (!dataUrl) { alert('⚠️ تصویر QR برای دانلود یافت نشد!'); return; }
 			const downloadAnchor = document.createElement('a');
 			downloadAnchor.href = dataUrl;
@@ -8382,6 +8350,7 @@ const COMMON_SHARED_FUNCS_JS = `
 			document.body.appendChild(downloadAnchor);
 			downloadAnchor.click();
 			downloadAnchor.remove();
+			if (revokeUrl) setTimeout(() => { try { URL.revokeObjectURL(revokeUrl); } catch (_) {} }, 2000);
 		}
 		function zeusIsPagesDomainHost(hostname) {
 			var h = String(hostname || (typeof window !== 'undefined' && window.location ? window.location.hostname : '') || '').trim().toLowerCase().replace(/^\\[|\\]$/g, '').split(':')[0];
@@ -8544,16 +8513,16 @@ links.push('vle' + 'ss://' + (user.uuid || '') + '@0.0.0.0:1?encryption=none&sec
 									const tlsParams = isTlsPort ? ("&insecure=0&fp=" + fp + "&allowInsecure=0&sni=" + host) : "";
 									const dmSuffix = (activeDialList.length > 1 && dialItem) ? (" | " + (itemDom || dialItem)) : "";
 									if (enableVless) {
-										const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | VLESS | WS | " + portStr + echSuffix + dmSuffix;
+										const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | VLESS-WS" + echSuffix + dmSuffix;
 										nodeLinks.push('vle' + 'ss://' + (user.uuid || '') + '@' + safeIp + ':' + portStr + '?path=' + proxy.currentDynPath + '&security=' + tlsVal + '&encryption=none&host=' + host + '&type=ws' + tlsParams + userFrag + '#' + encodeURIComponent(remark));
 									}
 									if (enableTrojan) {
-										const trojanRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | Trojan | WS | " + portStr + echSuffix + dmSuffix;
+										const trojanRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | Trojan-WS" + echSuffix + dmSuffix;
 										nodeLinks.push('trojan://' + (user.uuid || '') + '@' + safeIp + ':' + portStr + '?path=' + proxy.currentDynPath + '&security=' + tlsVal + '&host=' + host + '&type=ws' + tlsParams + userFrag + '#' + encodeURIComponent(trojanRemark));
 									}
 								});
 								if (enableSS && ssSupportedClient) {
-									const ssRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | SS | WS | " + portStr + echSuffix;
+									const ssRemark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | SS-WS" + echSuffix;
 									const methodPass = btoa("aes-256-gcm:" + (user.uuid || ''));
 									let pluginOpts = "v2ray-plugin;mode=websocket;mux=0;host=" + host + ";path=" + decodeURIComponent(proxy.currentDynPath) + (isTlsPort ? ";tls" : "");
 									let pluginStr = encodeURIComponent(pluginOpts);
@@ -8566,9 +8535,9 @@ links.push('vle' + 'ss://' + (user.uuid || '') + '@0.0.0.0:1?encryption=none&sec
 			}
 			if (enableXhttp || enableGrpc) {
 				const httpPairs = [];
-				if (enableXhttp && enableVless) httpPairs.push({ protocol: 'vless', transport: 'xhttp', label: 'VLESS | XHTTP' });
-				if (enableGrpc && enableVless) httpPairs.push({ protocol: 'vless', transport: 'grpc', label: 'VLESS | gRPC' });
-				if (enableGrpc && enableTrojan) httpPairs.push({ protocol: 'trojan', transport: 'grpc', label: 'Trojan | gRPC' });
+				if (enableXhttp && enableVless) httpPairs.push({ protocol: 'vless', transport: 'xhttp', label: 'VLESS-XHTTP' });
+				if (enableGrpc && enableVless) httpPairs.push({ protocol: 'vless', transport: 'grpc', label: 'VLESS-gRPC' });
+				if (enableGrpc && enableTrojan) httpPairs.push({ protocol: 'trojan', transport: 'grpc', label: 'Trojan-gRPC' });
 				if (httpPairs.length > 0) {
 					ips.forEach((rawIp) => {
 						let ip = String(rawIp).trim();
@@ -8618,7 +8587,7 @@ links.push('vle' + 'ss://' + (user.uuid || '') + '@0.0.0.0:1?encryption=none&sec
 										const transportParams = pair.transport === 'xhttp'
 											? ('path=' + encodeURIComponent(httpPath) + '&mode=packet-up')
 											: ('serviceName=' + encodeURIComponent(serviceName) + '&authority=' + encodeURIComponent(host) + '&mode=gun');
-										const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | " + pair.label + " | 443" + echSuffix + dmSuffix;
+										const remark = "ZEUS | " + proxy.flagEmoji + " | " + user.username + " | " + pair.label + echSuffix + dmSuffix;
 										nodeLinks.push(scheme + '://' + (user.uuid || '') + '@' + safeIp + ':443?' + transportParams + '&security=tls' + encPart + '&host=' + host + '&type=' + pair.transport + '&alpn=h2&insecure=0&fp=' + fp + '&allowInsecure=0&sni=' + host + userFrag + '#' + encodeURIComponent(remark));
 									});
 								});
@@ -8654,7 +8623,7 @@ const HTML_TEMPLATES = {
 	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-xl p-8 text-center flex flex-col items-center gap-4 relative z-10">
 		<div class="absolute top-3.5 right-3.5 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/50 text-[11px] font-mono font-bold text-blue-600 dark:text-blue-400 select-none shadow-sm" dir="ltr">
 			<span class="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></span>
-			<span>v2.5.0</span>
+			<span>v2.5.1</span>
 		</div>
 		<div class="p-4 bg-blue-50 dark:bg-blue-900/20 text-blue-500 rounded-full mb-2">
 			<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
@@ -8720,7 +8689,7 @@ const HTML_TEMPLATES = {
 	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-xl p-6 relative z-10">
 		<div class="absolute top-3.5 right-3.5 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/50 text-[11px] font-mono font-bold text-blue-600 dark:text-blue-400 select-none shadow-sm" dir="ltr">
 			<span class="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></span>
-			<span>v2.5.0</span>
+			<span>v2.5.1</span>
 		</div>
 		<h2 class="text-xl font-bold mb-2 text-center text-blue-600 dark:text-blue-400">تنظیم رمز عبور جدید</h2>
 		<p class="text-sm text-gray-500 dark:text-gray-400 text-center mb-6">این اولین ورود شما به پـنـل مدیریت است. لطفاً رمز عبور خود را تعیین کنید.</p>
@@ -8772,8 +8741,10 @@ const HTML_TEMPLATES = {
 		${COMMON_SHARED_FUNCS_JS}
 		window.ZEUS_PLATFORM = /*{{ZEUS_PLATFORM}}*/ null;
 		window.isZeusCustomDomainHost = function() {
+			var locHost = (window.location && window.location.hostname) ? window.location.hostname : '';
+			if (locHost) return zeusIsCustomDomainHost(locHost);
 			if (window.ZEUS_PLATFORM && typeof window.ZEUS_PLATFORM.isCustomDomain === 'boolean') return window.ZEUS_PLATFORM.isCustomDomain;
-			return zeusIsCustomDomainHost(window.location ? window.location.hostname : '');
+			return false;
 		};
 		window._zeusShowLockedGrpcHint = false;;
 		async function handleSetup(event) {
@@ -8820,7 +8791,7 @@ const HTML_TEMPLATES = {
 	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-xl p-6 relative z-10">
 		<div class="absolute top-3.5 right-3.5 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/50 text-[11px] font-mono font-bold text-blue-600 dark:text-blue-400 select-none shadow-sm" dir="ltr">
 			<span class="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></span>
-			<span>v2.5.0</span>
+			<span>v2.5.1</span>
 		</div>
 		<div id="login-section">
 			<h2 class="text-xl font-bold mb-6 text-center text-blue-600 dark:text-blue-400">ورود به پـنـل مدیریت</h2>
@@ -8894,8 +8865,10 @@ const HTML_TEMPLATES = {
 		${COMMON_SHARED_FUNCS_JS}
 		window.ZEUS_PLATFORM = /*{{ZEUS_PLATFORM}}*/ null;
 		window.isZeusCustomDomainHost = function() {
+			var locHost = (window.location && window.location.hostname) ? window.location.hostname : '';
+			if (locHost) return zeusIsCustomDomainHost(locHost);
 			if (window.ZEUS_PLATFORM && typeof window.ZEUS_PLATFORM.isCustomDomain === 'boolean') return window.ZEUS_PLATFORM.isCustomDomain;
-			return zeusIsCustomDomainHost(window.location ? window.location.hostname : '');
+			return false;
 		};
 		window._zeusShowLockedGrpcHint = false;
 		async function handleLogin(event) {
@@ -9402,7 +9375,7 @@ const HTML_TEMPLATES = {
 			</div>
 		</div>
 	</div>
-	<div id="card-do-usage" class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-cyan-400 dark:hover:border-cyan-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
+	<div id="card-do-usage" title="هر دو مورد سهمیه روزانه رایگان کلودفلر هستند (۱۰۰ هزار ریکوئست یا ۱۳ هزار GB·s مدت؛ هر کدام زودتر پر شود تا ساعت ۰۰:۰۰ UTC محدود می‌شود و آمار کلودفلر با چند دقیقه تأخیر آپدیت می‌شود)" class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-cyan-400 dark:hover:border-cyan-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
 		<div class="absolute -right-4 -bottom-4 w-16 h-16 bg-cyan-500/10 rounded-full blur-xl group-hover:scale-150 transition duration-500"></div>
 		<div class="flex items-center justify-between relative z-10">
 			<span class="text-[11px] sm:text-xs font-semibold text-gray-500 dark:text-zinc-400 whitespace-nowrap">سهمیه روزانه DO <span class="text-[8.5px] sm:text-[9px] text-cyan-600 dark:text-cyan-400 font-bold" dir="ltr">(XHTTP)</span></span>
@@ -9744,40 +9717,35 @@ const HTML_TEMPLATES = {
 	</div>
 </div>
 <div id="free-panel-warning-modal" class="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md md:max-w-3xl bg-white dark:bg-amoled-card border-4 border-red-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row gap-5 items-center">
-		<div class="md:w-56 flex-shrink-0 flex flex-col items-center justify-center text-center md:border-l border-gray-200 dark:border-amoled-border md:pl-5">
-			<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 text-red-500 mb-3 shadow-inner">
-				<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
-			</div>
-			<h3 class="font-black text-xl text-gray-900 dark:text-white">🚨 🛑 اخطار 🛑 🚨</h3>
-			<p class="hidden md:block text-[11px] text-gray-500 dark:text-slate-400 mt-2 font-medium leading-relaxed">لطفاً پیش از ادامه، قوانین استفاده رایگان را مطالعه و تأیید نمایید.</p>
+	<div class="w-full max-w-md bg-white dark:bg-amoled-card border-4 border-red-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
+		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 text-red-500 mb-4 shadow-inner">
+			<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
 		</div>
-		<div class="flex-1 min-w-0 w-full flex flex-col gap-3">
-			<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-				<div class="px-3 py-2.5 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 rounded-xl text-blue-700 dark:text-blue-400 font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center">
-					این پـنـل کاملاً رایگان است
-				</div>
-				<div class="px-3 py-2.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl text-amber-700 dark:text-amber-400 font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center">
-					هرگونه فروش پـنـل یا کـانفـیگ‌های آن
-				</div>
-				<div class="px-3 py-2.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl text-amber-700 dark:text-amber-400 font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center">
-					انتشار کـانفـیگ‌ها برای گرفتن ممبر و بازدید
-				</div>
-				<div class="px-3 py-2.5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/50 rounded-xl text-red-700 dark:text-red-400 font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center">
-					کلاه‌برداری و رفتاری دور از انسانیت و شرافت است
-				</div>
-				<div class="sm:col-span-2 px-3 py-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800/50 rounded-xl text-green-700 dark:text-green-400 font-black text-sm shadow-sm">
-					لطفاً از پنل فقط به صورت شخصی و رایگان استفاده کنید
-				</div>
+		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-3">🚨 🛑 اخطار 🛑 🚨</h3>
+		<div class="flex flex-col gap-2.5 mb-6">
+			<div class="px-3 py-2.5 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 rounded-xl text-blue-700 dark:text-blue-400 font-bold text-xs sm:text-sm shadow-sm">
+				این پـنـل کاملاً رایگان است
 			</div>
-			<button id="free-panel-close-btn" class="relative overflow-hidden w-full h-12 bg-transparent border-2 border-green-800 text-green-900 hover:bg-green-800 hover:text-white dark:border-green-800 dark:text-green-700 dark:hover:bg-green-900 dark:hover:text-white font-black rounded-xl text-sm transition-transform duration-300 shadow-lg select-none" style="touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none;">
-				<div id="free-panel-progress" class="absolute right-0 top-0 h-full bg-green-500/20 dark:bg-green-500/30 w-0 pointer-events-none"></div>
-				<span class="relative z-10 pointer-events-none">برای تأیید ۲ ثانیه نگه دارید</span>
-			</button>
-			<div class="text-xs sm:text-sm font-bold text-gray-500 dark:text-zinc-400 select-none">
-				قوانین را می پذیرم
+			<div class="px-3 py-2.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl text-amber-700 dark:text-amber-400 font-bold text-xs sm:text-sm shadow-sm">
+				هرگونه فروش پـنـل یا کـانفـیگ‌های آن
 			</div>
+			<div class="px-3 py-2.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl text-amber-700 dark:text-amber-400 font-bold text-xs sm:text-sm shadow-sm">
+				انتشار کـانفـیگ‌ها برای گرفتن ممبر و بازدید
+			</div>
+			<div class="px-3 py-2.5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/50 rounded-xl text-red-700 dark:text-red-400 font-bold text-xs sm:text-sm shadow-sm">
+				کلاه‌برداری و رفتاری دور از انسانیت و شرافت است
+			</div>
+			<div class="px-3 py-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800/50 rounded-xl text-green-700 dark:text-green-400 font-black text-sm shadow-sm mt-1">
+				لطفاً از پنل فقط به صورت شخصی و رایگان استفاده کنید
+			</div>
+		</div>
+		<button id="free-panel-close-btn" class="relative overflow-hidden w-full h-12 bg-transparent border-2 border-green-800 text-green-900 hover:bg-green-800 hover:text-white dark:border-green-800 dark:text-green-700 dark:hover:bg-green-900 dark:hover:text-white font-black rounded-xl text-sm transition-transform duration-300 shadow-lg select-none" style="touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none;">
+			<div id="free-panel-progress" class="absolute right-0 top-0 h-full bg-green-500/20 dark:bg-green-500/30 w-0 pointer-events-none"></div>
+			<span class="relative z-10 pointer-events-none">برای تأیید ۲ ثانیه نگه دارید</span>
+		</button>
+		<div class="mt-3 text-xs sm:text-sm font-bold text-gray-500 dark:text-zinc-400 select-none">
+			قوانین را می پذیرم
 		</div>
 		</div>
 	</div>
@@ -10918,30 +10886,30 @@ const HTML_TEMPLATES = {
 		</div>
 	</div>
 </div>
-<div id="proxy-selector-modal" class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
+<div id="proxy-selector-modal" class="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
 	<div class="w-full max-w-md md:max-w-4xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="px-6 py-4 border-b border-gray-150 dark:border-amoled-border flex justify-between items-center bg-gray-50 dark:bg-zinc-900/50 flex-shrink-0">
+		<div class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-gray-150 dark:border-amoled-border flex justify-between items-center bg-gray-50 dark:bg-zinc-900/50 flex-shrink-0">
 			<h3 class="font-bold text-gray-900 dark:text-zinc-100 text-sm">مخزن پـروکـسـی‌های آی‌پی ثابت</h3>
 			<button type="button" onclick="toggleProxySelectorModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
-		<div class="p-5 space-y-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-			<div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-			<div class="p-4 bg-green-50 dark:bg-green-900/10 border border-green-200 dark:border-green-500/30 rounded-xl relative flex flex-col justify-between">
-				<div>
+		<div class="p-3.5 sm:p-5 space-y-3.5 sm:space-y-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
+			<div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4 items-stretch">
+			<div class="p-3.5 sm:p-4 bg-green-50 dark:bg-green-900/10 border border-green-200 dark:border-green-500/30 rounded-xl relative flex flex-col justify-between min-w-0">
+				<div class="min-w-0">
 				<h4 class="text-[13px] font-black text-green-700 dark:text-green-400 mb-2 flex items-center gap-1.5">
-					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
-					پـروکـسـی‌های اختصاصی (VIP)
+					<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+					<span>پـروکـسـی‌های اختصاصی (VIP)</span>
 				</h4>
 				<p class="text-[10px] text-green-600/80 dark:text-green-500/70 mb-3 leading-relaxed font-medium">
 					پـروکـسـی‌های اهدایی از طرف کاربران. کیفیت بالا و بدون نیاز به اسکن.
 				</p>
-				<div class="flex flex-col sm:flex-row gap-2">
-					<select id="vip-country-select" class="flex-1 px-3 py-2 bg-white dark:bg-amoled-input border border-green-200 dark:border-green-800/50 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-green-500 text-gray-700 dark:text-zinc-300 cursor-pointer">
+				<div class="flex flex-col sm:flex-row gap-2 min-w-0">
+					<select id="vip-country-select" class="min-w-0 w-full sm:flex-1 px-3 py-2.5 bg-white dark:bg-amoled-input border border-green-200 dark:border-green-800/50 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-green-500 text-gray-700 dark:text-zinc-300 cursor-pointer">
 						<option value="">در حال بررسی مخزن...</option>
 					</select>
-					<button type="button" onclick="loadVipProxy()" id="vip-fetch-btn" class="sm:w-auto w-full px-4 py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-lg text-xs transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer" disabled>
+					<button type="button" onclick="loadVipProxy()" id="vip-fetch-btn" class="sm:w-auto w-full px-4 py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-lg text-xs transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer flex-shrink-0" disabled>
 						دریافت
 					</button>
 				</div>
@@ -10952,20 +10920,29 @@ const HTML_TEMPLATES = {
 					</span>
 				</div>
 			</div>
-			<div class="md:hidden relative py-1 flex items-center justify-center">
-				<span class="absolute w-full border-t border-gray-200 dark:border-amoled-border"></span>
+			<div class="md:hidden relative py-0.5 flex items-center justify-center">
+				<span class="w-full border-t border-gray-200 dark:border-amoled-border"></span>
 			</div>
-			<div class="p-4 bg-gray-50 dark:bg-amoled-input/50 border border-gray-200 dark:border-amoled-border rounded-xl flex flex-col justify-between">
-				<div>
+			<div class="p-3.5 sm:p-4 bg-gray-50 dark:bg-amoled-input/50 border border-gray-200 dark:border-amoled-border rounded-xl flex flex-col justify-between min-w-0">
+				<div class="min-w-0">
 				<h4 class="text-[13px] font-black text-gray-700 dark:text-zinc-300 mb-2 flex items-center gap-1.5">
-					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg>
-					پـروکـسـی های عمومی
+					<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg>
+					<span>پـروکـسـی های عمومی</span>
 				</h4>
 				<p class="text-[10px] text-gray-500 dark:text-zinc-500 mb-3 leading-relaxed font-medium">
 					برگرفته از مخزن عمومی و آزاد پروژه Proxy Atlas (همراه با اسکن خودکار کیفیت و اتصال).
 				</p>
-				<div id="proxy-selection-form" class="flex flex-col gap-2">
-					<select id="proxy-country-select" class="w-full px-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-zinc-700 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-700 dark:text-zinc-300 cursor-pointer">
+				<div id="proxy-loading-state" class="hidden p-3.5 bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 rounded-xl text-center space-y-2.5">
+					<div class="flex flex-col items-center justify-center gap-1.5 text-blue-600 dark:text-blue-400">
+						<svg class="w-5 h-5 animate-spin flex-shrink-0" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path></svg>
+						<span id="proxy-loading-text" class="text-[11px] sm:text-xs font-bold leading-relaxed whitespace-pre-line">در حال اسکن...</span>
+					</div>
+					<button type="button" onclick="abortProxySelectorScan()" class="w-full sm:w-auto px-4 py-1.5 bg-transparent border border-red-400/70 text-red-600 dark:text-red-400 hover:bg-red-500/10 rounded-lg text-[10px] font-bold transition cursor-pointer">
+						توقف اسکن
+					</button>
+				</div>
+				<div id="proxy-selection-form" class="flex flex-col gap-2 min-w-0">
+					<select id="proxy-country-select" class="min-w-0 w-full px-3 py-2.5 bg-white dark:bg-amoled-input border border-gray-300 dark:border-zinc-700 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-700 dark:text-zinc-300 cursor-pointer">
 						<option value="">در حال آماده‌سازی...</option>
 					</select>
 					<button type="button" onclick="fetchAndLoadProxy()" id="proxy-fetch-btn" class="w-full py-2.5 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-500 dark:hover:bg-blue-900/40 dark:hover:text-blue-400 font-bold rounded-lg text-xs transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer" disabled>
@@ -10973,19 +10950,19 @@ const HTML_TEMPLATES = {
 					</button>
 				</div>
 				</div>
-				<div class="mt-3 pt-2.5 border-t border-gray-200 dark:border-amoled-border flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs">
-					<a href="https://github.com/aradava/proxy-atlas" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold text-gray-700 dark:text-zinc-300 bg-gray-100 hover:bg-gray-200 dark:bg-amoled-input dark:hover:bg-zinc-800 border border-gray-200 dark:border-amoled-border transition shadow-sm cursor-pointer whitespace-nowrap">
+				<div class="mt-3 pt-2.5 border-t border-gray-200 dark:border-amoled-border flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+					<a href="https://github.com/aradava/proxy-atlas" target="_blank" rel="noopener noreferrer" class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold text-gray-700 dark:text-zinc-300 bg-gray-100 hover:bg-gray-200 dark:bg-amoled-input dark:hover:bg-zinc-800 border border-gray-200 dark:border-amoled-border transition shadow-sm cursor-pointer whitespace-nowrap">
 						<svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
 						<span>گیت‌هاب پروژه</span>
 					</a>
-					<span class="w-full sm:w-auto text-[10px] text-gray-500 dark:text-zinc-400 font-medium text-center sm:text-right">
+					<span class="w-full sm:w-auto text-[10px] text-gray-500 dark:text-zinc-400 font-medium text-center sm:text-left">
 						با تشکر از سازنده پروژه <a href="https://github.com/aradava" target="_blank" rel="noopener noreferrer" class="font-bold text-blue-500 hover:text-blue-600 transition">aradava</a>
 					</span>
 				</div>
 			</div>
 			</div>
-			<div class="pt-1 flex md:justify-end">
-				<button type="button" onclick="toggleProxySelectorModal(false)" class="w-full md:w-44 py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-xl text-xs transition shadow-sm cursor-pointer">انصراف و بستن</button>
+			<div class="pt-1 flex justify-center">
+				<button type="button" onclick="toggleProxySelectorModal(false)" class="w-full md:w-52 py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-xl text-xs transition shadow-sm cursor-pointer">انصراف و بستن</button>
 			</div>
 		</div>
 	</div>
@@ -11229,7 +11206,7 @@ const HTML_TEMPLATES = {
 	<div id="qr-modal-card" class="w-full max-w-sm md:max-w-xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200 text-center">
 		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
 		<div class="flex justify-between items-center mb-4 pb-3 border-b border-gray-200 dark:border-amoled-border">
-			<h3 class="text-base sm:text-lg font-bold text-gray-900 dark:text-white">QR Code</h3>
+			<h3 id="qr-modal-title" class="text-base sm:text-lg font-bold text-gray-900 dark:text-white">QR Code</h3>
 			<button onclick="toggleQrModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
@@ -11549,14 +11526,14 @@ ${COMMON_TOAST_HTML}
 				</div>
 			</div>
 			<div class="border border-gray-200 dark:border-amoled-border rounded-xl overflow-hidden bg-gray-50/70 dark:bg-amoled-input/30 shadow-sm">
-				<button type="button" id="rocket-adv-toggle-btn" onclick="toggleRocketAdvancedAccordion()" aria-expanded="false" class="w-full flex items-center justify-between px-3.5 py-2.5 text-right cursor-pointer hover:bg-gray-100/70 dark:hover:bg-amoled-input/60 transition-colors focus:outline-none">
+				<button type="button" id="rocket-adv-toggle-btn" onclick="toggleRocketAdvancedAccordion()" aria-expanded="true" class="w-full flex items-center justify-between px-3.5 py-2.5 text-right cursor-pointer hover:bg-gray-100/70 dark:hover:bg-amoled-input/60 transition-colors focus:outline-none">
 					<div class="flex items-center gap-2">
 						<svg class="w-4 h-4 text-orange-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
 						<span class="text-xs font-black text-gray-800 dark:text-zinc-200">تنظیمات پیشرفته</span>
 					</div>
-					<svg id="rocket-adv-chevron" class="w-4 h-4 text-gray-500 dark:text-zinc-400 transition-transform duration-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+					<svg id="rocket-adv-chevron" class="w-4 h-4 text-gray-500 dark:text-zinc-400 transition-transform duration-300 shrink-0 rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
 				</button>
-				<div id="rocket-adv-content" class="zeus-acc">
+				<div id="rocket-adv-content" class="zeus-acc is-open is-settled">
 					<div class="zeus-acc-inner">
 					<div class="zeus-acc-body p-3.5 border-t border-gray-200/80 dark:border-amoled-border bg-white/80 dark:bg-amoled-card/80 space-y-2.5">
 						<label class="flex items-center justify-between gap-3 cursor-pointer select-none">
@@ -11565,7 +11542,7 @@ ${COMMON_TOAST_HTML}
 								<span class="text-xs font-bold text-gray-800 dark:text-zinc-100">تعویض خودکار پروکسی</span>
 							</div>
 							<div class="relative inline-flex items-center shrink-0">
-								<input type="checkbox" id="rocket-auto-rotate-proxy" checked class="sr-only peer">
+								<input type="checkbox" id="rocket-auto-rotate-proxy" class="sr-only peer">
 								<div class="w-9 h-5 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-zinc-700 peer-checked:bg-emerald-600 transition-colors after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:after:-translate-x-[16px]"></div>
 							</div>
 						</label>
@@ -11577,6 +11554,14 @@ ${COMMON_TOAST_HTML}
 				</div>
 			</div>
 			<button id="rocket-submit-btn" onclick="executeRocketCreate()" class="w-full py-2.5 bg-transparent border-2 border-orange-600 text-orange-700 hover:bg-orange-900/20 hover:text-orange-800 dark:border-orange-500 dark:text-orange-500 dark:hover:bg-orange-900/40 dark:hover:text-orange-400 font-black rounded-xl text-xs sm:text-sm transition shadow-lg cursor-pointer">شروع اسکن و ساخت</button>
+			<div class="pt-3 border-t border-gray-200/80 dark:border-amoled-border text-center">
+				<span class="sm:hidden block text-[9.5px] text-gray-500 dark:text-zinc-400 font-medium whitespace-nowrap truncate">
+					مخزن <span class="font-bold text-green-700 dark:text-green-400">VIP</span> | با تشکر از <a href="https://github.com/shahriar-nahavandi" target="_blank" rel="noopener noreferrer" class="font-bold text-green-700 dark:text-green-400 underline hover:opacity-80 transition">shahriar nahavandi</a> بابت اهدای پروکسی‌ها
+				</span>
+				<span class="hidden sm:inline text-[10px] text-gray-500 dark:text-zinc-400 font-medium leading-relaxed">
+					پـروکـسـی‌های این بخش از مخزن <span class="font-bold text-green-700 dark:text-green-400">VIP</span> تأمین می‌شوند؛ با تشکر از <a href="https://github.com/shahriar-nahavandi" target="_blank" rel="noopener noreferrer" class="font-bold text-green-700 dark:text-green-400 underline hover:opacity-80 transition">shahriar nahavandi</a> بابت اهدای اکثر پـروکـسـی‌ها
+				</span>
+			</div>
 		</div>
 		</div>
 	</div>
@@ -11724,8 +11709,10 @@ ${COMMON_TOAST_HTML}
 		${COMMON_SHARED_FUNCS_JS}
 		window.ZEUS_PLATFORM = /*{{ZEUS_PLATFORM}}*/ null;
 		window.isZeusCustomDomainHost = function() {
+			var locHost = (window.location && window.location.hostname) ? window.location.hostname : '';
+			if (locHost) return zeusIsCustomDomainHost(locHost);
 			if (window.ZEUS_PLATFORM && typeof window.ZEUS_PLATFORM.isCustomDomain === 'boolean') return window.ZEUS_PLATFORM.isCustomDomain;
-			return zeusIsCustomDomainHost(window.location ? window.location.hostname : '');
+			return false;
 		};
 		window.isZeusPagesHost = function() {
 			if (window.ZEUS_PLATFORM && typeof window.ZEUS_PLATFORM.isPages === 'boolean') return window.ZEUS_PLATFORM.isPages;
@@ -12041,11 +12028,33 @@ ${COMMON_TOAST_HTML}
 		const DEFAULT_DIAL_MODE = 'Decoy222.auto.chatgpt.com';
 		const DIALMODE_DEFAULT_IP = '188.114.99.0';
 		const DIALMODE_OOB_IPV6 = ['2606:4700:3031::ac43:d95b', '2606:4700:3037::6815:4b3a'];
+		const DIALMODE_DECOY_POOL = [
+			'kraken.com', 'phantom.app', 'earthlink.net', 'about.com', 'buydomains.com',
+			'scmp.com', 'ahrefs.com', 'nustargame.com', 'jhu.edu', 'mashable.com',
+			'betano.bet.ar', 'polymarket.com', 'npmjs.org', 'getyourguide.com', 'dpbosssattamatka.com',
+			'congress.gov', 'register.com', 'alchemer.com', 'jwplayer.com', 'nodejs.org',
+			'squareup.com', 'doordash.com', 'philips.com', 'justice.gov', 'padlet.com',
+			'metamask.io', 'permutive.app', 'useinsider.com', 'brevo.com', 'vinted.com',
+			'cronolog.org', 'wikia.com', 'vinted.es', 'pcmag.com', 'oaistatic.com',
+			'ixl.com', 'dynadot.com', 'affirm.com', 'ilo.org', 'easybrain.com',
+			'envato.com', '5movierulz.supplies', 'ably.io', 'nieuwsblad.be', 'medrxiv.org',
+			'digitalocean.com', 'piano.io', 'gitlab.io', 'scryfall.com', 'streamlabs.com'
+		].map(d => 'Decoy222.auto.' + d);
+		window.getDefaultDialModeList = function() {
+			const pool = [...DIALMODE_DECOY_POOL];
+			for (let i = pool.length - 1; i > 0; i--) {
+				const j = Math.floor(Math.random() * (i + 1));
+				const tmp = pool[i];
+				pool[i] = pool[j];
+				pool[j] = tmp;
+			}
+			return [DEFAULT_DIAL_MODE, 'oob.0', ...pool.slice(0, 2)];
+		};
 		window.hasOobDialMode = function(dialValOrList) {
 			const list = window.parseDialModeList(dialValOrList);
 			return list.some(item => /(^|;)\\s*oob6?\\./i.test(String(item || '').trim()));
 		};
-		window.dialModeFieldsData = [DEFAULT_DIAL_MODE];
+		window.dialModeFieldsData = window.getDefaultDialModeList();
 		window._lastDialModeAutoIps = '';
 		window._dialModeCustomIpWarned = false;
 		window.parseDialModeList = function(raw) {
@@ -12072,7 +12081,7 @@ ${COMMON_TOAST_HTML}
 		};
 		window.setDialModeFieldsFromRaw = function(raw) {
 			const parsed = window.parseDialModeList(raw);
-			window.dialModeFieldsData = parsed.length > 0 ? parsed : [DEFAULT_DIAL_MODE];
+			window.dialModeFieldsData = parsed.length > 0 ? parsed : window.getDefaultDialModeList();
 			window.renderDialModeFields();
 			window.renderDialModePresets();
 		};
@@ -12420,18 +12429,7 @@ ${COMMON_TOAST_HTML}
 		const DIALMODE_PRESETS = [
 			'Decoy222.auto.chatgpt.com',
 			'oob.0',
-			...[
-				'kraken.com', 'phantom.app', 'earthlink.net', 'about.com', 'buydomains.com',
-				'scmp.com', 'ahrefs.com', 'nustargame.com', 'jhu.edu', 'mashable.com',
-				'betano.bet.ar', 'polymarket.com', 'npmjs.org', 'getyourguide.com', 'dpbosssattamatka.com',
-				'congress.gov', 'register.com', 'alchemer.com', 'jwplayer.com', 'nodejs.org',
-				'squareup.com', 'doordash.com', 'philips.com', 'justice.gov', 'padlet.com',
-				'metamask.io', 'permutive.app', 'useinsider.com', 'brevo.com', 'vinted.com',
-				'cronolog.org', 'wikia.com', 'vinted.es', 'pcmag.com', 'oaistatic.com',
-				'ixl.com', 'dynadot.com', 'affirm.com', 'ilo.org', 'easybrain.com',
-				'envato.com', '5movierulz.supplies', 'ably.io', 'nieuwsblad.be', 'medrxiv.org',
-				'digitalocean.com', 'piano.io', 'gitlab.io', 'scryfall.com', 'streamlabs.com'
-			].map(d => 'Decoy222.auto.' + d)
+			...DIALMODE_DECOY_POOL
 		];
 		window.renderDialModePresets = function() {
 			const grid = document.getElementById('dialmode-presets-grid');
@@ -12503,7 +12501,7 @@ ${COMMON_TOAST_HTML}
 				if (show) {
 					window.setZeusAccordion(container, icon, true, silent);
 					if (!Array.isArray(window.dialModeFieldsData) || window.getDialModeValues(false).length === 0) {
-						window.dialModeFieldsData = [DEFAULT_DIAL_MODE];
+						window.dialModeFieldsData = window.getDefaultDialModeList();
 					}
 					const activeDialVals = window.getDialModeValues(false);
 					const ipsEl = document.getElementById('input-ips');
@@ -12656,9 +12654,12 @@ ${COMMON_TOAST_HTML}
 		};
 		window.applyPagesQuickDialPayload = function(payload) {
 			if (!window.isZeusPagesQuickDialHost()) return payload;
-			const dialModeVal = (typeof DEFAULT_DIAL_MODE === 'string' && DEFAULT_DIAL_MODE) ? DEFAULT_DIAL_MODE : 'Decoy222.auto.chatgpt.com';
+			const dialList = (typeof window.getDefaultDialModeList === 'function')
+				? window.getDefaultDialModeList()
+				: [(typeof DEFAULT_DIAL_MODE === 'string' && DEFAULT_DIAL_MODE) ? DEFAULT_DIAL_MODE : 'Decoy222.auto.chatgpt.com', 'oob.0'];
+			const dialModeVal = dialList.join('\\n');
 			const dialIps = (typeof window.buildDialModeIpsList === 'function')
-				? window.buildDialModeIpsList(dialModeVal)
+				? window.buildDialModeIpsList(dialList)
 				: ['chatgpt.com', '188.114.99.0'];
 			const allTls = (typeof tlsPorts !== 'undefined' && Array.isArray(tlsPorts) && tlsPorts.length > 0)
 				? tlsPorts.join(',')
@@ -12911,7 +12912,7 @@ ${COMMON_TOAST_HTML}
 				const advSettingsToggle = document.getElementById('input-advanced-settings-toggle');
 				if (advSettingsToggle) advSettingsToggle.checked = false;
 				if (typeof window.toggleAdvancedSettingsInputs === 'function') window.toggleAdvancedSettingsInputs(false);
-				if (typeof window.setDialModeFieldsFromRaw === 'function') window.setDialModeFieldsFromRaw(DEFAULT_DIAL_MODE);
+				if (typeof window.setDialModeFieldsFromRaw === 'function') window.setDialModeFieldsFromRaw(window.getDefaultDialModeList());
 				const dialModeToggle = document.getElementById('input-dialmode-settings-toggle');
 				if (dialModeToggle) dialModeToggle.checked = false;
 				if (typeof window.toggleDialModeSettingsInputs === 'function') window.toggleDialModeSettingsInputs(false);
@@ -13920,9 +13921,13 @@ async function openRocketModal(btn) {
 	setTimeout(() => { if (btn && typeof btn.blur === 'function') btn.blur(); }, 0);
 	const reqSeq = ++window.rocketModalSeq;
 	activeRocketBtn = btn;
-	toggleRocketAdvancedAccordion(false);
+	const advContentInit = document.getElementById('rocket-adv-content');
+	const advChevronInit = document.getElementById('rocket-adv-chevron');
+	const advBtnInit = document.getElementById('rocket-adv-toggle-btn');
+	if (advContentInit && typeof window.setZeusAccordion === 'function') window.setZeusAccordion(advContentInit, advChevronInit, true, true);
+	if (advBtnInit) advBtnInit.setAttribute('aria-expanded', 'true');
 	const autoRotateChk = document.getElementById('rocket-auto-rotate-proxy');
-	if (autoRotateChk) autoRotateChk.checked = true;
+	if (autoRotateChk) autoRotateChk.checked = false;
 	toggleRocketModal(true);
 	const grid = document.getElementById('rocket-country-grid');
 	const submitBtn = document.getElementById('rocket-submit-btn');
@@ -13963,7 +13968,7 @@ async function executeRocketCreate() {
 	const country = hiddenInput.value;
 	if (!country) { showToast('⚠️ لطفاً ابتدا یک کشور را از لیست انتخاب کنید!', 'error'); return; }
 	const autoRotateChk = document.getElementById('rocket-auto-rotate-proxy');
-	const autoRotateUserProxy = autoRotateChk ? (autoRotateChk.checked ? 1 : 0) : 1;
+	const autoRotateUserProxy = autoRotateChk ? (autoRotateChk.checked ? 1 : 0) : 0;
 	toggleRocketModal(false);
 	if (window.isQuickCreateLocked) return;
 	window.isQuickCreateLocked = true;
@@ -14932,10 +14937,9 @@ async function executeRocketCreate() {
 					let effectiveIpCount = userDialList.length > 0 ? window.countEffectiveIpDialPairs(userIpsList, userDialList) : (numIps);
 					let totalConfigs = 3 + (numProxies * effectiveIpCount * numPorts * wsVTCount * numEch) + (numProxies * numIps * numPorts * wsSSCount * numEch) + (numProxies * effectiveIpCount * httpProtoCount * numEch);
 					let configColorClass = 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border border-green-200 dark:border-green-800';
-					if (totalConfigs > 100) configColorClass = 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border border-red-200 dark:border-red-800';
-					else if (totalConfigs > 80) configColorClass = 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400 border border-orange-200 dark:border-orange-800';
-					else if (totalConfigs > 55) configColorClass = 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border border-amber-200 dark:border-amber-800';
-					else if (totalConfigs > 20) configColorClass = 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800';
+					if (totalConfigs > 130) configColorClass = 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 border border-red-200 dark:border-red-800';
+					else if (totalConfigs > 100) configColorClass = 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400 border border-orange-200 dark:border-orange-800';
+					else if (totalConfigs > 80) configColorClass = 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border border-amber-200 dark:border-amber-800';
 					let configsCountHtml = '<span class="inline-flex items-center justify-center min-w-[28px] px-2 h-6 text-xs font-black rounded-md shadow-sm ' + configColorClass + '" dir="ltr">' + totalConfigs + '</span>';
 					const unameLen = String(user.username || '').length;
 					const mobileUnameSize = unameLen > 22 ? 'text-[9.5px]' : (unameLen > 16 ? 'text-[10.5px]' : (unameLen > 10 ? 'text-[11.5px]' : 'text-[13px]'));
@@ -15024,9 +15028,14 @@ async function executeRocketCreate() {
 											'<button data-user="' + encodeURIComponent(user.username) + '" onclick="openStatusLink(this.dataset.user)" class="flex-1 h-[28px] p-0 flex items-center justify-center gap-1 bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-500 hover:bg-green-100 dark:hover:bg-green-900/50 rounded-lg text-[10.5px] font-bold transition border border-green-200 dark:border-green-800 whitespace-nowrap shadow-sm touch-manipulation">' +
 												'<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg> صفحه وضعیت' +
 											'</button>' +
-											'<button data-user="' + encodeURIComponent(user.username) + '" onclick="copyYamlSubLink(this.dataset.user)" class="flex-1 h-[28px] p-0 flex items-center justify-center gap-1 bg-pink-50 dark:bg-pink-900/30 text-pink-600 dark:text-pink-400 hover:bg-pink-100 dark:hover:bg-pink-900/50 rounded-lg text-[10.5px] font-bold transition border border-pink-200 dark:border-pink-800 whitespace-nowrap shadow-sm touch-manipulation">' +
-												'<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg> ساب YAML' +
-											'</button>' +
+											'<div class="flex flex-row gap-1 flex-1 h-[28px]">' +
+												'<button data-user="' + encodeURIComponent(user.username) + '" onclick="copyYamlSubLink(this.dataset.user)" class="flex-1 h-[28px] p-0 flex items-center justify-center gap-1 bg-pink-50 dark:bg-pink-900/30 text-pink-600 dark:text-pink-400 hover:bg-pink-100 dark:hover:bg-pink-900/50 rounded-lg text-[10.5px] font-bold transition border border-pink-200 dark:border-pink-800 whitespace-nowrap shadow-sm touch-manipulation">' +
+													'<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg> ساب YAML' +
+												'</button>' +
+												'<button data-user="' + encodeURIComponent(user.username) + '" onclick="showYamlQr(this.dataset.user)" title="QR ساب YAML" class="w-[28px] h-[28px] flex-shrink-0 p-0 flex items-center justify-center bg-pink-50 dark:bg-pink-900/30 text-pink-600 dark:text-pink-400 hover:bg-pink-100 dark:hover:bg-pink-900/50 rounded-lg transition border border-pink-200 dark:border-pink-800 shadow-sm touch-manipulation">' +
+													'<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 19h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg>' +
+												'</button>' +
+											'</div>' +
 										'</div>' +
 										'<div class="flex flex-row gap-1.5 w-full h-[28px]">' +
 											'<button data-user="' + encodeURIComponent(user.username) + '" onclick="copySubLink(this.dataset.user)" class="flex-1 h-[28px] p-0 flex items-center justify-center gap-1 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 rounded-lg text-[10.5px] font-bold transition border border-indigo-200 dark:border-indigo-800 whitespace-nowrap shadow-sm touch-manipulation">' +
@@ -15091,10 +15100,15 @@ async function executeRocketCreate() {
 												'<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 19h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg>' +
 											'</button>' +
 										'</div>' +
-										'<button data-user="' + encodeURIComponent(user.username) + '" onclick="copyYamlSubLink(this.dataset.user)" class="w-full h-[20px] p-0 flex items-center justify-center gap-1 bg-pink-50 dark:bg-pink-900/30 text-pink-600 dark:text-pink-400 hover:bg-pink-100 dark:hover:bg-pink-900/50 rounded-md text-[9px] font-bold transition border border-pink-200 dark:border-pink-800 whitespace-nowrap shadow-sm">' +
-											'<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>' +
-											'ساب YAML' +
-										'</button>' +
+										'<div class="flex flex-row gap-1 w-full h-[20px]">' +
+											'<button data-user="' + encodeURIComponent(user.username) + '" onclick="copyYamlSubLink(this.dataset.user)" class="flex-1 h-[20px] p-0 flex items-center justify-center gap-1 bg-pink-50 dark:bg-pink-900/30 text-pink-600 dark:text-pink-400 hover:bg-pink-100 dark:hover:bg-pink-900/50 rounded-md text-[9px] font-bold transition border border-pink-200 dark:border-pink-800 whitespace-nowrap shadow-sm">' +
+												'<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>' +
+												'ساب YAML' +
+											'</button>' +
+											'<button data-user="' + encodeURIComponent(user.username) + '" onclick="showYamlQr(this.dataset.user)" title="QR ساب YAML" class="w-[20px] h-[20px] flex-shrink-0 p-0 flex items-center justify-center bg-pink-50 dark:bg-pink-900/30 text-pink-600 dark:text-pink-400 hover:bg-pink-100 dark:hover:bg-pink-900/50 rounded-md transition border border-pink-200 dark:border-pink-800 shadow-sm">' +
+												'<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 19h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg>' +
+											'</button>' +
+										'</div>' +
 									'</div>' +
 								'</td>' +
 								'<td class="hidden md:table-cell bg-white/60 dark:bg-amoled-input/50 group-hover:bg-white/80 dark:group-hover:bg-amoled-border/50 p-1 border-y border-gray-200 dark:border-amoled-border text-center">' + configsCountHtml + '</td>' +
@@ -16006,13 +16020,14 @@ async function executeRocketCreate() {
 						enable_direct: enable_direct,
 						connection_type: connection_type,
 						protocols: selectedProtocols,
-						transports: transports
+						transports: transports,
+						clientHost: (window.location && window.location.hostname) ? window.location.hostname : ''
 					})
 				});
 				if (response.ok) {
 					const createData = await response.json().catch(() => ({}));
 					toggleModal(false);
-					if (totalConfigs > 60) { setTimeout(() => openConfigCountWarning(), 300); }
+					if (totalConfigs > 80) { setTimeout(() => openConfigCountWarning(), 300); }
 					const renderedLocally = Boolean(!isEditMode && createData && createData.user && typeof upsertLocalUserAndRender === 'function');
 					if (renderedLocally) {
 						upsertLocalUserAndRender(createData.user);
@@ -16628,8 +16643,11 @@ function downloadZeusSource() {
 			const username = decodeURIComponent(encodedUsername);
 			copyTextToClipboard(getYamlSubLink(username), 'لینک ساب YAML با موفقیت کپی شد!', 'خطا در کپی کردن لینک ساب!');
 		}
-		function toggleQrModal(show, text) {
+		function toggleQrModal(show, text, titleText) {
 			const container = document.getElementById('qrcode-container');
+			const titleEl = document.getElementById('qr-modal-title');
+			if (titleEl && titleText) titleEl.innerText = titleText;
+			else if (titleEl && show) titleEl.innerText = 'QR Code';
 			if (show && container) {
 				container.innerHTML = '';
 				try {
@@ -16669,24 +16687,44 @@ function downloadZeusSource() {
 		function showSubQr(encodedUsername) {
 			const username = decodeURIComponent(encodedUsername);
 			const link = getSubLink(username);
-			toggleQrModal(true, link);
+			toggleQrModal(true, link, 'QR Code — ساب متنی');
+		}
+		function showYamlQr(encodedUsername) {
+			const username = decodeURIComponent(encodedUsername);
+			const link = getYamlSubLink(username);
+			toggleQrModal(true, link, 'QR Code — ساب YAML');
 		}
 		function openStatusLink(encodedUsername) {
 			const username = decodeURIComponent(encodedUsername);
 			const link = getStatusLink(username);
-			const tempInput = document.createElement('input');
-			tempInput.style.position = 'absolute';
-			tempInput.style.left = '-9999px';
-			tempInput.value = link;
-			document.body.appendChild(tempInput);
-			tempInput.select();
+			let copied = false;
 			try {
-				document.execCommand('copy');
-				alert('لینک وضعیت با موفقیت کپی شد!');
+				const tempInput = document.createElement('input');
+				tempInput.style.position = 'fixed';
+				tempInput.style.left = '-9999px';
+				tempInput.style.top = '0';
+				tempInput.style.opacity = '0';
+				tempInput.value = link;
+				document.body.appendChild(tempInput);
+				tempInput.focus();
+				tempInput.select();
+				if (typeof tempInput.setSelectionRange === 'function') tempInput.setSelectionRange(0, link.length);
+				copied = document.execCommand('copy');
+				document.body.removeChild(tempInput);
 			} catch (err) {
+				copied = false;
+			}
+			if (copied) {
+				alert('لینک وضعیت با موفقیت کپی شد!');
+			} else if (navigator.clipboard && navigator.clipboard.writeText) {
+				navigator.clipboard.writeText(link).then(() => {
+					alert('لینک وضعیت با موفقیت کپی شد!');
+				}).catch(() => {
+					alert('خطا در کپی کردن لینک وضعیت!');
+				});
+			} else {
 				alert('خطا در کپی کردن لینک وضعیت!');
 			}
-			document.body.removeChild(tempInput);
 			window.open(link, '_blank');
 		}
 		function copyConfig(encodedUsername) {
@@ -16798,7 +16836,7 @@ function editUser(encodedUsername) {
 	const hasDialMode = Boolean(user.dial_mode && window.parseDialModeList(user.dial_mode).length > 0);
 	window._preWsOffPortsState = null;
 	window._preDialModeIpsBackup = hasDialMode ? '' : (user.ips || '');
-	if (typeof window.setDialModeFieldsFromRaw === 'function') window.setDialModeFieldsFromRaw(hasDialMode ? user.dial_mode : DEFAULT_DIAL_MODE);
+	if (typeof window.setDialModeFieldsFromRaw === 'function') window.setDialModeFieldsFromRaw(hasDialMode ? user.dial_mode : window.getDefaultDialModeList());
 	const dialModeToggle = document.getElementById('input-dialmode-settings-toggle');
 	if (dialModeToggle) dialModeToggle.checked = hasDialMode;
 	if (typeof window.toggleDialModeSettingsInputs === 'function') window.toggleDialModeSettingsInputs(hasDialMode, true);
@@ -17126,9 +17164,16 @@ async function testUserSocksProxy() {
 	}
 }
 		async function exportUsersBackup() {
-			if (!window.allUsers || window.allUsers.length === 0) { alert('⚠️ کاربری برای پشتیبان‌گیری وجود ندارد!'); return; }
+			const hasUsers = Array.isArray(window.allUsers) && window.allUsers.length > 0;
 			try {
-				const backupData = window.allUsers.map(u => {
+				let settingsObj = null;
+				try {
+					const sRes = await fetch('/api/settings/bulk', { cache: 'no-store' });
+					if (sRes.ok) settingsObj = await sRes.json();
+				} catch (_) {}
+				const hasSettings = Boolean(settingsObj && typeof settingsObj === 'object' && Object.keys(settingsObj).length > 0);
+				if (!hasUsers && !hasSettings) { alert('⚠️ کاربری برای پشتیبان‌گیری وجود ندارد!'); return; }
+				const backupUsers = (window.allUsers || []).map(u => {
 					let newU = { ...u };
 					if (newU.user_socks5) {
 						try {
@@ -17164,7 +17209,10 @@ async function testUserSocksProxy() {
 					}
 					return newU;
 				});
-				const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(backupData, null, 2));
+				const payloadToSave = hasSettings
+					? { version: '2.5.1', exported_at: new Date().toISOString(), users: backupUsers, settings: settingsObj }
+					: backupUsers;
+				const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(payloadToSave, null, 2));
 				const downloadAnchor = document.createElement('a');
 				const host = window.location.hostname;
 				const now = new Date();
@@ -17192,18 +17240,21 @@ async function testUserSocksProxy() {
 				const importBtn = document.querySelector('button[onclick="triggerImportBackup()"]');
 				const exportBtn = document.querySelector('button[onclick="exportUsersBackup()"]');
 				const closeBtn = document.querySelector('#settings-modal button[onclick="toggleSettingsModal(false)"]');
+				const origImportHtml = importBtn ? importBtn.innerHTML : '';
 				try {
 					const parsedData = JSON.parse(e.target.result);
 					let backupUsers = [];
 					let backupSettings = null;
 					if (Array.isArray(parsedData)) {
 						backupUsers = parsedData;
-					} else if (parsedData && parsedData.users && Array.isArray(parsedData.users)) {
+					} else if (parsedData && Array.isArray(parsedData.users)) {
 						backupUsers = parsedData.users;
+						backupSettings = parsedData.settings;
+					} else if (parsedData && parsedData.settings && typeof parsedData.settings === 'object') {
 						backupSettings = parsedData.settings;
 					} else { alert('❌ فایل پشتیبان نامعتبر است!'); return; }
 					const validBackupUsers = backupUsers.filter(u => u && typeof u === 'object' && u.username);
-					if (validBackupUsers.length === 0 && !backupSettings) { alert('❌ هیچ داده معتبری در فایل یافت نشد!'); return; }
+					if (validBackupUsers.length === 0 && (!backupSettings || Object.keys(backupSettings).length === 0)) { alert('❌ هیچ داده معتبری در فایل یافت نشد!'); return; }
 					if (backupSettings && Object.keys(backupSettings).length > 0) {
 						const restoreSettings = await customConfirm('⚙️ فایل بک‌آپ شامل تنظیمات پـنـل نیز می‌باشد. آیا می‌خواهید تنظیمات هم بازگردانی شوند؟');
 						if (restoreSettings) {
@@ -17226,6 +17277,7 @@ async function testUserSocksProxy() {
 					if (exportBtn) exportBtn.disabled = true;
 					if (closeBtn) closeBtn.disabled = true;
 					let successCount = 0;
+					let failCount = 0;
 					let currentStep = 0;
 					if (!cachedVipList || cachedVipList.length === 0) { await initVipCache(); }
 					for (const u of validBackupUsers) {
@@ -17292,15 +17344,21 @@ async function testUserSocksProxy() {
 							user_proxy_ip: u.user_proxy_ip,
 							auto_reset_vol_days: u.auto_reset_vol_days,
 							auto_reset_req_days: u.auto_reset_req_days,
+							last_reset_vol_time: u.last_reset_vol_time,
+							last_reset_req_time: u.last_reset_req_time,
 							auto_rotate_ip: u.auto_rotate_ip,
 							rotate_time: u.rotate_time,
 							ip_operator: u.ip_operator,
 							ip_count: u.ip_count,
+							last_rotate_time: u.last_rotate_time,
 							auto_rotate_user_proxy: u.auto_rotate_user_proxy,
 							start_on_first_connect: u.start_on_first_connect,
+							first_connection_time: u.first_connection_time,
 							enable_direct: u.enable_direct !== undefined ? u.enable_direct : 1,
 							connection_type: u.connection_type,
-							transports: u.transports
+							transports: u.transports,
+							clientHost: (window.location && window.location.hostname) ? window.location.hostname : '',
+							from_backup: true
 						};
 						const exists = existingUsernames.has(u.username);
 						if (exists) {
@@ -17312,8 +17370,8 @@ async function testUserSocksProxy() {
 										headers: { 'Content-Type': 'application/json' },
 										body: JSON.stringify(userDataPayload)
 									});
-									if (res.ok) successCount++;
-								} catch(err) {}
+									if (res.ok) successCount++; else failCount++;
+								} catch(err) { failCount++; }
 							}
 						} else {
 							try {
@@ -17322,16 +17380,20 @@ async function testUserSocksProxy() {
 									headers: { 'Content-Type': 'application/json' },
 									body: JSON.stringify(userDataPayload)
 								});
-								if (res.ok) successCount++;
-							} catch(err) {}
+								if (res.ok) successCount++; else failCount++;
+							} catch(err) { failCount++; }
 						}
 					}
-					alert('عملیات بازیابی با موفقیت انجام شد. صفحه رفرش می‌شود...');
+					if (failCount > 0) {
+						alert('⚠️ بازیابی با ' + successCount + ' موفق و ' + failCount + ' خطا انجام شد. صفحه رفرش می‌شود...');
+					} else {
+						alert('عملیات بازیابی با موفقیت انجام شد. صفحه رفرش می‌شود...');
+					}
 					setTimeout(() => { window.location.reload(); }, 1500);
 				} catch(err) {
 					alert('❌ خطا در خواندن یا پردازش فایل پشتیبان!');
 				} finally {
-					if (importBtn) { importBtn.disabled = false; importBtn.innerText = '📥 بازیابی'; }
+					if (importBtn) { importBtn.disabled = false; if (origImportHtml) importBtn.innerHTML = origImportHtml; }
 					if (exportBtn) exportBtn.disabled = false;
 					if (closeBtn) closeBtn.disabled = false;
 					event.target.value = '';
@@ -17375,7 +17437,7 @@ async function testUserSocksProxy() {
 				window.location.reload();
 			}
 		}
-const CURRENT_VERSION = '2.5.0';
+const CURRENT_VERSION = '2.5.1';
 const UPDATE_FIX = "constsCURRENT_VERSION='d.d.d'";
 		window.autoUpdateStatusCache = false;
 		async function checkAutoUpdateSetup() {
@@ -18132,12 +18194,11 @@ window.proxySelectorSessionId = 0;
 window.proxyScanAbortController = null;
 function resetProxySelectorUI() {
 	const loadingState = document.getElementById('proxy-loading-state');
+	const loadingText = document.getElementById('proxy-loading-text') || loadingState;
 	const formState = document.getElementById('proxy-selection-form');
 	const fetchBtn = document.getElementById('proxy-fetch-btn');
-	if (loadingState) {
-		loadingState.classList.add('hidden');
-		loadingState.innerText = 'در حال اسکن...';
-	}
+	if (loadingState) loadingState.classList.add('hidden');
+	if (loadingText) loadingText.innerText = 'در حال اسکن...';
 	if (formState) {
 		const wasFormHidden = formState.classList.contains('hidden');
 		formState.classList.remove('hidden');
@@ -18303,19 +18364,23 @@ function toggleProxySelectorModal(show) {
 async function fetchAndLoadProxy() {
 	const select = document.getElementById('proxy-country-select');
 	const country = select ? select.value : '';
-	if (!country) return;
+	if (!country) {
+		if (typeof showToast === 'function') showToast('لطفاً ابتدا یک کشور را انتخاب کنید.', 'info');
+		return;
+	}
 	if (window.proxyScanAbortController) { window.proxyScanAbortController.abort(); }
 	const scanController = new AbortController();
 	window.proxyScanAbortController = scanController;
 	const scanSession = window.proxySelectorSessionId;
 	const isCancelled = () => scanSession !== window.proxySelectorSessionId || scanController.signal.aborted;
 	const loadingState = document.getElementById('proxy-loading-state');
+	const loadingText = document.getElementById('proxy-loading-text') || loadingState;
 	const formState = document.getElementById('proxy-selection-form');
 	const fetchBtn = document.getElementById('proxy-fetch-btn');
+	if (loadingText) loadingText.innerText = 'در حال دریافت لیست پـروکـسـی‌ها...';
 	if (loadingState) {
 		const wasLoadingHidden = loadingState.classList.contains('hidden');
 		loadingState.classList.remove('hidden');
-		loadingState.innerText = 'در حال دریافت لیست پـروکـسـی‌ها...';
 		if (wasLoadingHidden && typeof window.zeusReveal === 'function') window.zeusReveal(loadingState);
 	}
 	if (formState) formState.classList.add('hidden');
@@ -18399,8 +18464,8 @@ async function fetchAndLoadProxy() {
 		for (let i = 0; i < testCandidates.length; i += BATCH_SIZE) {
 			if (isCancelled()) return;
 			const batch = testCandidates.slice(i, i + BATCH_SIZE);
-			if (loadingState) {
-				loadingState.innerText = 'تعداد ' + lines.length + ' پـروکـسـی یافت شد. درحال اسکن...\\nبررسی گروه ' + (Math.floor(i / BATCH_SIZE) + 1) + ' از ' + Math.ceil(testCandidates.length / BATCH_SIZE);
+			if (loadingText) {
+				loadingText.innerText = 'تعداد ' + lines.length + ' پـروکـسـی یافت شد. درحال اسکن...\\nبررسی گروه ' + (Math.floor(i / BATCH_SIZE) + 1) + ' از ' + Math.ceil(testCandidates.length / BATCH_SIZE);
 			}
 			const testResults = await Promise.allSettled(batch.map(async function(candidate) {
 				const candScope = createScopedAbort(scanController, 5000);
@@ -18770,10 +18835,16 @@ const WORKER_DONATE_URL = "https://si-491177.taile4bcbb.ts.net/donate";
 					<span class="flex items-center gap-2"><svg class="w-4 h-4 text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg> کپی لینک ساب‌اسکریپشن YAML</span>
 					<span class="text-pink-500">کپی</span>
 				</button>
-				<button onclick="showSubQr()" class="w-full flex justify-between items-center px-4 py-3 bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border hover:border-amber-500 dark:hover:border-amber-500 rounded-md text-xs font-medium transition shadow-sm">
-					<span class="flex items-center gap-2"><svg class="w-4 h-4 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 19h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg> دریافت کیوآر کد ساب</span>
-					<span class="text-amber-500">نمایش</span>
-				</button>
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+					<button onclick="showSubQr()" class="w-full flex justify-between items-center px-4 py-3 bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border hover:border-amber-500 dark:hover:border-amber-500 rounded-md text-xs font-medium transition shadow-sm">
+						<span class="flex items-center gap-2"><svg class="w-4 h-4 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 19h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg> کیوآر کد ساب متنی</span>
+						<span class="text-amber-500">نمایش</span>
+					</button>
+					<button onclick="showYamlQr()" class="w-full flex justify-between items-center px-4 py-3 bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border hover:border-pink-500 dark:hover:border-pink-500 rounded-md text-xs font-medium transition shadow-sm">
+						<span class="flex items-center gap-2"><svg class="w-4 h-4 text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 19h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg> کیوآر کد ساب YAML</span>
+						<span class="text-pink-500">نمایش</span>
+					</button>
+				</div>
 				<button onclick="copyvIeesConfig()" class="w-full flex justify-between items-center px-4 py-3 bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border hover:border-blue-500 dark:hover:border-blue-500 rounded-md text-xs font-medium transition shadow-sm">
 					<span class="flex items-center gap-2"><svg class="w-4 h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg> کپی کـانفـیگ‌های اتصال (مستقیم)</span>
 					<span class="text-blue-500">کپی</span>
@@ -18851,7 +18922,7 @@ const WORKER_DONATE_URL = "https://si-491177.taile4bcbb.ts.net/donate";
 	<div id="qr-modal-card" class="w-full max-w-sm md:max-w-xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200 text-center">
 		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
 		<div class="flex justify-between items-center mb-4 pb-3 border-b border-gray-200 dark:border-amoled-border">
-			<h3 class="text-base sm:text-lg font-bold text-gray-900 dark:text-white">QR Code</h3>
+			<h3 id="qr-modal-title" class="text-base sm:text-lg font-bold text-gray-900 dark:text-white">QR Code</h3>
 			<button onclick="toggleQrModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
@@ -18908,8 +18979,10 @@ ${COMMON_TOAST_HTML}
 		${COMMON_SHARED_FUNCS_JS}
 		window.ZEUS_PLATFORM = /*{{ZEUS_PLATFORM}}*/ null;
 		window.isZeusCustomDomainHost = function() {
+			var locHost = (window.location && window.location.hostname) ? window.location.hostname : '';
+			if (locHost) return zeusIsCustomDomainHost(locHost);
 			if (window.ZEUS_PLATFORM && typeof window.ZEUS_PLATFORM.isCustomDomain === 'boolean') return window.ZEUS_PLATFORM.isCustomDomain;
-			return zeusIsCustomDomainHost(window.location ? window.location.hostname : '');
+			return false;
 		};
 		window._zeusShowLockedGrpcHint = false;
 		function getHost() { return window.location.host; }
@@ -18958,10 +19031,13 @@ ${COMMON_TOAST_HTML}
 			const link = getStatusSubBase() + '/yaml/' + encodeURIComponent(window.statusUser.username) + '#%E2%9A%A1%40ZEUS_PANEL_BOT';
 			copyStatusText(link, 'لینک ساب YAML کپی شد!', 'خطا در کپی کردن لینک ساب!');
 		}
-		function toggleQrModal(show, text) {
+		function toggleQrModal(show, text, titleText) {
 			const modal = document.getElementById('qr-modal');
 			const card = document.getElementById('qr-modal-card');
 			const container = document.getElementById('qrcode-container');
+			const titleEl = document.getElementById('qr-modal-title');
+			if (titleEl && titleText) titleEl.innerText = titleText;
+			else if (titleEl && show) titleEl.innerText = 'QR Code';
 			if (show) {
 				container.innerHTML = '';
 				try {
@@ -19008,7 +19084,11 @@ ${COMMON_TOAST_HTML}
 		}
 		function showSubQr() {
 			const link = getStatusSubBase() + '/sub/' + encodeURIComponent(window.statusUser.username) + '#%E2%9A%A1%40ZEUS_PANEL_BOT';
-			toggleQrModal(true, link);
+			toggleQrModal(true, link, 'QR Code — ساب متنی');
+		}
+		function showYamlQr() {
+			const link = getStatusSubBase() + '/yaml/' + encodeURIComponent(window.statusUser.username) + '#%E2%9A%A1%40ZEUS_PANEL_BOT';
+			toggleQrModal(true, link, 'QR Code — ساب YAML');
 		}
 		let appReleasesLoaded = false;
 		function applyAppReleases(data) {
