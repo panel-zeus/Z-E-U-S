@@ -1,8 +1,8 @@
 <div dir="rtl" align="right">
 
-<p align="center">
+<p align="center" dir="ltr">
   🇬🇧 <a href="README.md">English</a> &nbsp;|&nbsp;
-  🇮🇷 <a href="README.fa.md">فارسی</a>
+  <a href="README.fa.md">فارسی</a> 🇮🇷
 </p>
 
 <div align="center">
@@ -87,7 +87,7 @@
 ### 🚀 پروتکل‌ها و مسیریابی
 * 📡 **موتور ۳ پروتکل و ۳ بستر انتقال شبکه:** تولید همزمان یا مجزای کانفیگ‌های **VLESS**، **Trojan** و **Shadowsocks** (با `v2ray-plugin` و `aes-256-gcm`) روی بسترهای **WebSocket**، **XHTTP** و **gRPC**.
 
-* ⚡قابلیت **XHTTP سرورلس و gRPC هوشمند:** پشتیبانی کامل **XHTTP** روی پورت ۴۴۳ TLS در هر دو بستر **Cloudflare Workers** و **Pages** (و دامنه شخصی)، به همراه **gRPC** با تشخیص هوشمند برای دامنه‌های شخصی.
+* ⚡ **بسترهای XHTTP سرورلس و gRPC هوشمند:** پشتیبانی کامل **XHTTP** روی پورت ۴۴۳ TLS در هر دو بستر **Cloudflare Workers** و **Pages** (و دامنه شخصی)، به همراه **gRPC** با تشخیص هوشمند برای دامنه‌های شخصی.
 
 * ✈️ **پروکسی وب اختصاصی تلگرام:** پیاده‌سازی کامل Telegram WebProxy روی ورکر کلودفلر (بدون نیاز به VPS) همراه با هشدار هوشمند محدودیت `pages.dev`، سکرت سفارشی، مانیتورینگ مصرف و لینک مستقیم `t.me/webproxy`.
 
@@ -234,7 +234,7 @@ python -c "import urllib.request; req = urllib.request.Request('https://raw.gith
 
 ### 💻 کاربران ویندوز (CMD / PowerShell)
 
-**Command Prompt (CMD)** را در ویندوز باز کنید، دستور زیر را پیست کنید و Enter بزنید. رابط اسکنر پرسرعت به‌طور خودکار کامپایل و راه‌اندازی می‌شود:
+محیط **Command Prompt (CMD)** را در ویندوز باز کنید، دستور زیر را پیست کنید و Enter بزنید. رابط اسکنر پرسرعت به‌طور خودکار کامپایل و راه‌اندازی می‌شود:
 
 <div dir="ltr" align="left">
 
