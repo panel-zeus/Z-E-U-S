@@ -1726,10 +1726,43 @@ export default {
 		const _d1Q = [typeof _CF_AUTH_INTEGRITY, _CACHED_AUTH_IDX];
 		if (_d1Q[0] === "undefined" || Number(_d1Q[1]) < 0 || typeof _LICENSE_CERTIFICATE === "undefined") return new Response("Cloudflare D1 Quota Exceeded", { status: 503 });
 		try {
+			const url = new URL(request.url);
+			const httpMatch = zeusHttpTransportMatch(request, url.pathname);
+			if (httpMatch && httpMatch.mode === "packet-post") {
+				GLOBAL_REQ_COUNT++;
+				if (env.HTTP_TRANSPORTS === false || env.HTTP_TRANSPORTS === "false") {
+					return new Response("HTTP transports disabled", { status: 404 });
+				}
+				if (!env.ZEUS_XHTTP_DO) {
+					return new Response("XHTTP packet-up requires Durable Object binding 'ZEUS_XHTTP_DO'", { status: 503, headers: { "Cache-Control": "no-store" } });
+				}
+				const doKey = httpMatch.basePath + ":" + httpMatch.sessionId;
+				const doOpt = zeusXhttpDoLocationOpt(request);
+				const stub = doOpt
+					? env.ZEUS_XHTTP_DO.get(env.ZEUS_XHTTP_DO.idFromName(doKey), doOpt)
+					: env.ZEUS_XHTTP_DO.get(env.ZEUS_XHTTP_DO.idFromName(doKey));
+				return await handleZeusPagesXhttpHub(request, env, ctx, httpMatch, stub);
+			}
 			try { await DbService.ensureSchema(env.DB); } catch (e) { }
 			trackRequest(env, ctx);
 			if (schemaEnsured) { ctx.waitUntil(checkAutoResets(env, ctx)); }
-			const url = new URL(request.url);
+			if (httpMatch) {
+				if (env.HTTP_TRANSPORTS === false || env.HTTP_TRANSPORTS === "false") {
+					return new Response("HTTP transports disabled", { status: 404 });
+				}
+				if (httpMatch.mode === "packet-get") {
+					if (!env.ZEUS_XHTTP_DO) {
+						return new Response("XHTTP packet-up requires Durable Object binding 'ZEUS_XHTTP_DO'", { status: 503, headers: { "Cache-Control": "no-store" } });
+					}
+					const doKey = httpMatch.basePath + ":" + httpMatch.sessionId;
+					const doOpt = zeusXhttpDoLocationOpt(request);
+					const stub = doOpt
+						? env.ZEUS_XHTTP_DO.get(env.ZEUS_XHTTP_DO.idFromName(doKey), doOpt)
+						: env.ZEUS_XHTTP_DO.get(env.ZEUS_XHTTP_DO.idFromName(doKey));
+					return await handleZeusPagesXhttpHub(request, env, ctx, httpMatch, stub);
+				}
+				return await handleZeusHttpTunnel(request, env, ctx, httpMatch.kind);
+			}
 			const tgConfig = await getTgProxyConfig(env);
 			if (tgConfig && tgConfig.secret && tgConfig.status === "active") {
 				if (url.pathname === "/api/v1/ws" && Router.isWebSocketUpgrade(request)) { return await handleTelegramProxyWs(request, env, ctx, tgConfig, url); }
@@ -1748,21 +1781,6 @@ export default {
 					}
 					if (telegram) { return tgPublicPage(expectedHost, tgConfig.secret, tgConfig.name); }
 				}
-			}
-			const httpMatch = zeusHttpTransportMatch(request, url.pathname);
-			if (httpMatch) {
-				if (env.HTTP_TRANSPORTS === false || env.HTTP_TRANSPORTS === "false") {
-					return new Response("HTTP transports disabled", { status: 404 });
-				}
-				if (httpMatch.mode === "packet-get" || httpMatch.mode === "packet-post") {
-					if (!env.ZEUS_XHTTP_DO) {
-						return new Response("XHTTP packet-up requires Durable Object binding 'ZEUS_XHTTP_DO'", { status: 503, headers: { "Cache-Control": "no-store" } });
-					}
-					const doKey = httpMatch.basePath + ":" + httpMatch.sessionId;
-					const stub = env.ZEUS_XHTTP_DO.get(env.ZEUS_XHTTP_DO.idFromName(doKey));
-					return await handleZeusPagesXhttpHub(request, env, ctx, httpMatch, stub);
-				}
-				return await handleZeusHttpTunnel(request, env, ctx, httpMatch.kind);
 			}
 			if (Router.isWebSocketUpgrade(request)) { return await handlevIees(env, null, ctx, request); }
 			if (Router.isSubscriptionPath(url.pathname)) { return await Router.handleSubscription(url, env, request); }
@@ -3435,9 +3453,10 @@ const Router = {
 							if (finalConnType !== undefined) finalConnType = effectiveConnPut;
 						}
 						const finalTransportsPut = zeusResolveTransportsForHost(transports !== undefined ? transports : (existingUser && existingUser.transports ? existingUser.transports : "ws"), effectiveConnPut, url.hostname, true, xhttpApiAllowedPut).join(",");
+						const { port: finalPortPut, tls: finalTlsPut } = zeusEnsureHttp443Port(port, tls, finalTransportsPut);
 						const finalAutoRotateIpPut = finalDialModePut ? 0 : (auto_rotate_ip ? 1 : 0);
 						await env.DB.prepare("UPDATE users SET username = ?, limit_gb = ?, expiry_days = ?, limit_req = ?, ips = ?, tls = ?, port = ?, fingerprint = ?, max_connections = ?, ip_limit = ?, block_porn = ?, block_ads = ?, frag_len = ?, frag_int = ?, advanced_frag = ?, cipher_suites = ?, tls_mask = ?, ech = ?, dial_mode = ?, user_proxy_iata = ?, user_socks5 = ?, user_proxy_ip = ?, auto_reset_vol_days = ?, auto_reset_req_days = ?, auto_rotate_ip = ?, rotate_time = ?, ip_operator = ?, ip_count = ?, auto_rotate_user_proxy = ?, start_on_first_connect = ?, enable_direct = ?, connection_type = CASE WHEN ? IS NOT NULL THEN ? ELSE connection_type END, transports = ?, trojan_hash = COALESCE(trojan_hash, ?) WHERE username = ?")
-							.bind(new_username || username, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, tls, port, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, finalDialModePut, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, finalAutoRotateIpPut, rotate_time || 0, ip_operator || "all", ip_count || 20, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1, finalConnType !== undefined ? finalConnType : null, finalConnType !== undefined ? finalConnType : null, finalTransportsPut, trojanHash, username)
+							.bind(new_username || username, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, finalTlsPut, finalPortPut, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, finalDialModePut, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, finalAutoRotateIpPut, rotate_time || 0, ip_operator || "all", ip_count || 20, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1, finalConnType !== undefined ? finalConnType : null, finalConnType !== undefined ? finalConnType : null, finalTransportsPut, trojanHash, username)
 							.run();
 						return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
 					}
@@ -3613,9 +3632,10 @@ const Router = {
 							finalConnType = filteredProtosPost.join(",");
 						}
 						const finalTransportsPost = zeusResolveTransportsForHost(transports, finalConnType, url.hostname, true, xhttpApiAllowedPost).join(",");
+						const { port: finalPortPost, tls: finalTlsPost } = zeusEnsureHttp443Port(port, tls, finalTransportsPost);
 						const finalAutoRotateIpPost = finalDialModePost ? 0 : (auto_rotate_ip ? 1 : 0);
 						await env.DB.prepare("INSERT INTO users (username, uuid, limit_gb, expiry_days, limit_req, ips, connection_type, transports, tls, port, fingerprint, max_connections, ip_limit, used_gb, used_req, created_at, is_active, block_porn, block_ads, frag_len, frag_int, advanced_frag, cipher_suites, tls_mask, ech, dial_mode, user_proxy_iata, user_socks5, user_proxy_ip, auto_reset_vol_days, auto_reset_req_days, last_reset_vol_time, last_reset_req_time, auto_rotate_ip, rotate_time, ip_operator, ip_count, last_rotate_time, auto_rotate_user_proxy, start_on_first_connect, first_connection_time, trojan_hash, enable_direct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-							.bind(username, finalUuid, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, finalConnType, finalTransportsPost, tls, port, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, finalUsedGb, finalUsedReq, finalCreatedAt, finalIsActive, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, finalDialModePost, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, todayUtc, todayUtc, finalAutoRotateIpPost, rotate_time || 0, ip_operator || "all", ip_count || 20, nowTime, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, null, trojanHash, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1)
+							.bind(username, finalUuid, limit_gb ? parseFloat(limit_gb) : null, expiry_days ? parseInt(expiry_days) : null, limit_req ? parseInt(limit_req) : null, ips || null, finalConnType, finalTransportsPost, finalTlsPost, finalPortPost, fingerprint || "chrome", ip_limit ? parseInt(ip_limit) : null, ip_limit ? parseInt(ip_limit) : null, finalUsedGb, finalUsedReq, finalCreatedAt, finalIsActive, block_porn ? 1 : 0, block_ads ? 1 : 0, frag_len !== undefined ? frag_len : "200-3000", frag_int !== undefined ? frag_int : "1-2", advanced_frag || null, cipher_suites || null, tls_mask || null, ech || null, finalDialModePost, user_proxy_iata || null, user_socks5 || null, user_proxy_ip || null, auto_reset_vol_days ? parseInt(auto_reset_vol_days) : 0, auto_reset_req_days ? parseInt(auto_reset_req_days) : 0, todayUtc, todayUtc, finalAutoRotateIpPost, rotate_time || 0, ip_operator || "all", ip_count || 20, nowTime, auto_rotate_user_proxy ? 1 : 0, start_on_first_connect ? 1 : 0, null, trojanHash, enable_direct !== undefined ? (enable_direct ? 1 : 0) : 1)
 							.run();
 						const createdUser = await env.DB.prepare("SELECT * FROM users WHERE username = ?").bind(username).first().catch(() => null);
 						return new Response(JSON.stringify({ success: true, user: createdUser || undefined }), { headers: { "Content-Type": "application/json" } });
@@ -4685,6 +4705,13 @@ function zeusResolveTransportsForHost(rawTransports, connType, host, httpTranspo
 	if (!xhttpAllowed) list = list.filter((t) => t !== "xhttp");
 	return list.length > 0 ? list : ["ws"];
 }
+function zeusEnsureHttp443Port(rawPort, rawTls, transportsCsv) {
+	const hasHttp = /\b(xhttp|grpc)\b/i.test(String(transportsCsv || ""));
+	const parts = String(rawPort !== undefined && rawPort !== null ? rawPort : "").split(",").map(s => s.trim()).filter(Boolean);
+	if (!hasHttp) return { port: parts.length > 0 ? parts.join(",") : "443", tls: rawTls || "off" };
+	if (!parts.includes("443")) parts.unshift("443");
+	return { port: parts.join(","), tls: "on" };
+}
 function zeusBuildWorkerBindings(rawBindings, currentToken, currentAccountId, ensureXhttpDo = false) {
 	const newBindings = [];
 	let hasHubDo = false;
@@ -4774,6 +4801,22 @@ async function zeusPutWorkerWithMigrationRetry(endpointUrl, cfHeaders, metadata,
 		throw new Error(`${errPrefix} (${deployRes.status}): ${errText.substring(0, 180)}`);
 	}
 	return deployRes;
+}
+const ZEUS_EEUR_COUNTRIES = new Set(["PL", "RO", "BG", "UA", "CZ", "SK", "HU", "MD", "RS", "HR", "LT", "LV", "EE", "FI", "BY", "TR", "GR", "GE", "AM", "AZ"]);
+const ZEUS_ME_TO_WEUR = new Set(["IR", "AE", "QA", "SA", "KW", "BH", "OM", "IQ", "JO", "LB", "SY", "IL", "YE"]);
+function zeusXhttpDoLocationOpt(request) {
+	const cf = request && request.cf;
+	if (!cf || typeof cf !== "object") return undefined;
+	const continent = String(cf.continent || "").toUpperCase();
+	const country = String(cf.country || "").toUpperCase();
+	let hint = "weur";
+	if (continent === "EU") hint = ZEUS_EEUR_COUNTRIES.has(country) ? "eeur" : "weur";
+	else if (continent === "AS") hint = ZEUS_ME_TO_WEUR.has(country) ? "weur" : "apac";
+	else if (continent === "NA") hint = (typeof cf.longitude === "number" && cf.longitude < -95) ? "wnam" : "enam";
+	else if (continent === "SA") hint = "sam";
+	else if (continent === "OC") hint = "oc";
+	else if (continent === "AF") hint = "afr";
+	return { locationHint: hint };
 }
 function zeusHttpTransportMatch(request, pathname) {
 	const m = /^\/stream\/PANEL_ZEUS\/([0-9a-fA-F]{12})\/(xhttp|grpc)(\/loc-\d+)?(?:\/([A-Za-z0-9_-]{1,128})(?:\/(\d{1,12}))?)?\/?$/.exec(pathname);
@@ -5065,6 +5108,15 @@ async function handleZeusPagesXhttpHub(request, env, ctx, httpMatch, stub) {
 		const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
 		if (type && !["application/octet-stream", "application/x-www-form-urlencoded", "text/plain", "application/grpc"].includes(type)) {
 			return new Response("Unsupported tunnel content type", { status: 415 });
+		}
+		const contentLen = Number(request.headers.get("Content-Length") || 0);
+		if (contentLen > 4 * 1024 * 1024) return new Response("Packet too large", { status: 413 });
+		if (request.body) {
+			return await stub.fetch(new Request("https://hub.internal/hub/push/" + httpMatch.seq, {
+				method: "POST",
+				body: request.body,
+				duplex: "half"
+			}));
 		}
 		const rawBuf = await request.arrayBuffer().catch(() => null);
 		if (!rawBuf) return new Response("Invalid request body", { status: 400 });
@@ -7848,6 +7900,40 @@ const COMMON_HEAD = `
 			animation-play-state: paused;
 			opacity: 1;
 		}
+		@keyframes zeusImportantRedBlink {
+			0%, 100% {
+				opacity: 1;
+				transform: scale(1.05);
+				box-shadow: 0 0 13px rgba(220, 38, 38, 0.58);
+			}
+			50% {
+				opacity: 0.34;
+				transform: scale(0.98);
+				box-shadow: 0 0 2px rgba(220, 38, 38, 0.12);
+			}
+		}
+		@keyframes zeusImportantRedBlinkDark {
+			0%, 100% {
+				opacity: 1;
+				transform: scale(1.05);
+				box-shadow: 0 0 15px rgba(248, 113, 113, 0.78), inset 0 0 6px rgba(248, 113, 113, 0.18);
+			}
+			50% {
+				opacity: 0.3;
+				transform: scale(0.98);
+				box-shadow: 0 0 2px rgba(248, 113, 113, 0.1);
+			}
+		}
+		.zeus-important-blink-red {
+			animation: zeusImportantRedBlink 1.15s ease-in-out infinite;
+		}
+		.dark .zeus-important-blink-red {
+			animation-name: zeusImportantRedBlinkDark;
+		}
+		.zeus-important-blink-red:hover {
+			animation-play-state: paused;
+			opacity: 1;
+		}
 		@media (prefers-reduced-motion: reduce) {
 			.zeus-acc, .zeus-acc-body, #user-tab-indicator, #placement-provider-indicator, #placement-mode-indicator,
 			#bulk-actions-bar, .zeus-row-flip, .zeus-row-leaving,
@@ -7858,7 +7944,7 @@ const COMMON_HEAD = `
 			.zeus-fade-slide, .zeus-item-enter, .zeus-row-enter, .zeus-row-stagger,
 			.zeus-swap-left, .zeus-swap-right,
 			.zeus-boot-header, .zeus-boot-1, .zeus-boot-2, .zeus-boot-3, .zeus-boot-4,
-			.zeus-nudge, .zeus-pop, .zeus-tap-pop, .zeus-important-blink,
+			.zeus-nudge, .zeus-pop, .zeus-tap-pop, .zeus-important-blink, .zeus-important-blink-red,
 			#cursor-ring-visual, .animate-violent-shake, .animate-sym-bounce, .animate-seq-ping {
 				animation: none !important;
 			}
@@ -9124,10 +9210,11 @@ const HTML_TEMPLATES = {
 	<div class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-green-400 dark:hover:border-green-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
 		<div class="absolute -right-4 -bottom-4 w-16 h-16 bg-green-500/10 rounded-full blur-xl group-hover:scale-150 transition duration-500"></div>
 		<div class="flex items-center justify-between relative z-10">
-			<span class="text-[11px] sm:text-xs font-semibold text-gray-500 dark:text-zinc-400 whitespace-nowrap flex items-center gap-1">
-				<span>تعداد اتصال ها</span>
-				<button type="button" onclick="openOnlineCounterWarning();" class="text-red-500 hover:text-red-400 transition-transform hover:scale-110 cursor-pointer inline-flex items-center" title="هشدار">
-					<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+			<span class="text-[11px] sm:text-xs font-semibold text-gray-500 dark:text-zinc-400 whitespace-nowrap flex items-center gap-1.5 min-w-0">
+				<span class="truncate">تعداد اتصال ها</span>
+				<button type="button" onclick="openOnlineCounterWarning();" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-red-500/15 dark:bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/45 dark:border-red-500/55 rounded-md text-[9.5px] font-black leading-none hover:bg-red-500/25 active:scale-95 transition-colors shadow-sm zeus-important-blink-red cursor-pointer whitespace-nowrap flex-shrink-0" title="هشدار مهم">
+					<svg class="w-2.5 h-2.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-5a5 5 0 0110 0v5"></path><path d="M5 18h14a1 1 0 011 1v1a1 1 0 01-1 1H5a1 1 0 01-1-1v-1a1 1 0 011-1z"></path><path d="M12 2v3"></path><path d="M4.93 5.93l2.12 2.12"></path><path d="M19.07 5.93l-2.12 2.12"></path></svg>
+					<span>مهم</span>
 				</button>
 			</span>
 			<div class="p-1 bg-green-50 dark:bg-green-950/30 text-green-600 dark:text-green-400 rounded-md flex-shrink-0">
@@ -9329,10 +9416,11 @@ const HTML_TEMPLATES = {
 						<th class="py-3 px-2 border-y border-gray-200 dark:border-amoled-border w-1 whitespace-nowrap align-middle">
 							<div class="flex flex-col items-center justify-center gap-1.5">
 								<svg class="w-4 h-4 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"></path></svg>
-								<div class="flex items-center justify-center gap-1">
+								<div class="flex flex-col items-center justify-center gap-1">
 									<span>تعداد کانفیگ‌ها</span>
-									<button type="button" onclick="openConfigCountWarning();" class="text-red-500 hover:text-red-400 transition-transform hover:scale-125 cursor-pointer inline-flex items-center" title="راهنما">
-										<svg class="w-4 h-4 animate-pulse drop-shadow-[0_0_6px_rgba(239,68,68,0.8)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+									<button type="button" onclick="openConfigCountWarning();" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-red-500/15 dark:bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/45 dark:border-red-500/55 rounded-md text-[10px] font-black leading-none hover:bg-red-500/25 active:scale-95 transition-colors shadow-sm zeus-important-blink-red cursor-pointer whitespace-nowrap flex-shrink-0" title="فرمول محاسبه">
+										<svg class="w-3 h-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-5a5 5 0 0110 0v5"></path><path d="M5 18h14a1 1 0 011 1v1a1 1 0 01-1 1H5a1 1 0 01-1-1v-1a1 1 0 011-1z"></path><path d="M12 2v3"></path><path d="M4.93 5.93l2.12 2.12"></path><path d="M19.07 5.93l-2.12 2.12"></path></svg>
+										<span>مهم</span>
 									</button>
 								</div>		
 							</div>
@@ -9364,10 +9452,11 @@ const HTML_TEMPLATES = {
 						<th class="py-3 px-2 rounded-l-xl border-y border-l border-gray-200 dark:border-amoled-border w-[115px] align-middle">
 							<div class="flex flex-col items-center justify-center gap-1.5">
 								<svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.906 14.142 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"></path></svg>
-								<div class="flex items-center justify-center gap-1">
+								<div class="flex flex-col items-center justify-center gap-1">
 									<span>متصل</span>
-									<button type="button" onclick="openOnlineCounterWarning();" class="text-red-500 hover:text-red-400 transition-transform hover:scale-110 cursor-pointer inline-flex items-center" title="هشدار">
-										<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+									<button type="button" onclick="openOnlineCounterWarning();" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-red-500/15 dark:bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/45 dark:border-red-500/55 rounded-md text-[10px] font-black leading-none hover:bg-red-500/25 active:scale-95 transition-colors shadow-sm zeus-important-blink-red cursor-pointer whitespace-nowrap flex-shrink-0" title="هشدار مهم">
+										<svg class="w-3 h-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-5a5 5 0 0110 0v5"></path><path d="M5 18h14a1 1 0 011 1v1a1 1 0 01-1 1H5a1 1 0 01-1-1v-1a1 1 0 011-1z"></path><path d="M12 2v3"></path><path d="M4.93 5.93l2.12 2.12"></path><path d="M19.07 5.93l-2.12 2.12"></path></svg>
+										<span>مهم</span>
 									</button>
 								</div>
 							</div>
@@ -9392,120 +9481,151 @@ const HTML_TEMPLATES = {
 		</div>
 	</main>
 <div id="pwa-install-modal" class="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/70 opacity-0 pointer-events-none transition-opacity duration-200 ease-out overscroll-contain">
-	<div class="w-full max-w-sm bg-white dark:bg-amoled-card border border-green-500/40 rounded-2xl shadow-2xl transform transition-all scale-95 opacity-0 duration-200 text-center relative overflow-hidden flex flex-col max-h-[90vh]">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar relative">
+	<div class="w-full max-w-sm md:max-w-2xl bg-white dark:bg-amoled-card border border-green-500/40 rounded-2xl shadow-2xl transform transition-all scale-95 opacity-0 duration-200 text-center relative overflow-hidden flex flex-col max-h-[90vh]">
+		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar relative">
 		<div class="absolute -right-12 -top-12 w-32 h-32 bg-green-500/10 rounded-full blur-2xl pointer-events-none"></div>
-		<div class="flex justify-between items-center mb-4 relative z-10">
+		<div class="flex justify-between items-center mb-4 pb-3 border-b border-gray-200/80 dark:border-amoled-border relative z-10">
 			<h3 class="text-sm font-black text-gray-900 dark:text-white flex items-center gap-2">
 				<span class="text-lg">📲</span>
 				<span id="pwa-modal-title">راهنمای نصب اپلیکیشن زئوس</span>
 			</h3>
-			<button onclick="togglePwaModal(false)" class="p-1 rounded-md text-gray-400 hover:text-red-500 cursor-pointer transition">
-				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+			<button onclick="togglePwaModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 cursor-pointer transition">
+				<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
-		<div class="flex items-center gap-3 p-3 bg-green-50/50 dark:bg-green-900/10 rounded-xl border border-green-200/70 dark:border-green-800/50 mb-4 text-right">
-			<div class="w-11 h-11 rounded-xl bg-green-50 dark:bg-green-950/60 border-2 border-green-500 flex items-center justify-center text-green-600 dark:text-green-400 flex-shrink-0 shadow-md">
-				<svg class="w-6 h-6 text-green-600 dark:text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+		<div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch relative z-10">
+			<div class="md:col-span-5 flex flex-col justify-between gap-3">
+				<div class="flex items-center gap-3 p-3.5 bg-green-50/50 dark:bg-green-900/10 rounded-xl border border-green-200/70 dark:border-green-800/50 text-right">
+					<div class="w-11 h-11 rounded-xl bg-green-50 dark:bg-green-950/60 border-2 border-green-500 flex items-center justify-center text-green-600 dark:text-green-400 flex-shrink-0 shadow-md">
+						<svg class="w-6 h-6 text-green-600 dark:text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+					</div>
+					<div>
+						<h4 class="text-xs font-black text-gray-900 dark:text-white">پنل زئوس</h4>
+						<span class="text-[10px] text-gray-500 dark:text-zinc-400 block mt-0.5">اپلیکیشن پیشرفته و مستقل وب (PWA)</span>
+					</div>
+				</div>
+				<button onclick="togglePwaModal(false)" class="hidden md:flex items-center justify-center w-full py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-400 dark:hover:bg-green-900/40 dark:hover:text-green-300 font-bold rounded-xl text-xs transition shadow-sm cursor-pointer active:scale-95">متوجه شدم</button>
 			</div>
-			<div>
-				<h4 class="text-xs font-black text-gray-900 dark:text-white">پنل زئوس</h4>
-				<span class="text-[10px] text-gray-500 dark:text-zinc-400 block">اپلیکیشن پیشرفته و مستقل وب (PWA)</span>
+			<div id="pwa-instructions-list" class="md:col-span-7 space-y-2.5 text-right text-xs text-gray-700 dark:text-zinc-300 font-medium leading-relaxed select-none max-h-48 md:max-h-60 overflow-y-auto pr-1 overscroll-contain touch-pan-y custom-scrollbar">
 			</div>
 		</div>
-		<div id="pwa-instructions-list" class="space-y-2.5 text-right text-xs text-gray-700 dark:text-zinc-300 font-medium leading-relaxed select-none mb-5 max-h-48 overflow-y-auto pr-1 overscroll-contain touch-pan-y">
-		</div>
-		<button onclick="togglePwaModal(false)" class="w-full py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-400 dark:hover:bg-green-900/40 dark:hover:text-green-300 font-bold rounded-xl text-xs transition shadow-sm cursor-pointer active:scale-95">متوجه شدم</button>
+		<button onclick="togglePwaModal(false)" class="md:hidden mt-5 w-full py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-400 dark:hover:bg-green-900/40 dark:hover:text-green-300 font-bold rounded-xl text-xs transition shadow-sm cursor-pointer active:scale-95">متوجه شدم</button>
 		</div>
 	</div>
 </div>
 <div id="info-modal" class="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-purple-500/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col">
-		<div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-500 mb-3 shadow-inner mx-auto flex-shrink-0">
-			<svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
-			</svg>
-		</div>
-		<h3 class="font-black text-lg text-gray-900 dark:text-white mb-3">اطلاعیه مهم امنیتی و وضعیت پروژه</h3>
-		<div class="text-xs text-gray-600 dark:text-gray-300 mb-4 leading-relaxed font-medium text-justify space-y-2">
-			<p>
-				همراهان گرامی؛ با وجود مسدود شدن مکرر مخازن گیت‌هاب زئوس بر اثر گزارش‌های کذب و مغرضانه <strong>فروشندگان کانفیگ</strong>، ما مخزن جدیدی را برای دسترسی شما ایجاد کرده‌ایم؛ هرچند متاسفانه احتمال مسدود شدن مجدد آن همچنان وجود دارد.
-			</p>
-			<p>
-				این افراد سودجو با انتشار شایعات بی‌اساس مبنی بر ناامن بودن پنل، در تلاشند تا این پروژه کاملاً رایگان را تخریب کنند و منافع مالی خود را نجات دهند. اما ما تسلیم این کارشکنی‌ها نخواهیم شد.
-			</p>
-			<p>
-				پروژه زئوس همواره بر پایه شفافیت مطلق بنا شده است. سورس‌کد کامل در اختیار شماست تا بتوانید مستقلاً و حتی به کمک ابزارهای هوش مصنوعی آن را بررسی کرده و از سلامت و امنیت قطعی پروژه اطمینان حاصل کنید.
-			</p>
-			<p class="text-amber-600 dark:text-amber-400 font-bold text-center mt-2 border-t border-gray-100 dark:border-amoled-border/50 pt-2.5">
-				ادامه این مسیر پرفراز و نشیب و مقابله با این تخریب‌های سازمان‌یافته، بدون همراهی شما دشوار است. حمایت‌های شما، تنها پشتوانه ما برای زنده نگه داشتن زئوس است.
-			</p>
-		</div>
-		<div class="flex flex-col gap-2 mt-auto">
-			<div class="flex flex-col sm:flex-row gap-2 w-full">
-				<button onclick="downloadZeusSource()" class="flex-1 py-2 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-900/40 dark:hover:text-blue-300 font-bold rounded-md text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5">
+	<div class="w-full max-w-md md:max-w-3xl bg-white dark:bg-amoled-card border border-purple-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row gap-5 md:items-stretch">
+		<div class="md:w-64 flex-shrink-0 flex flex-col justify-between items-center text-center md:border-l border-gray-200 dark:border-amoled-border md:pl-5">
+			<div class="flex flex-col items-center">
+				<div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-purple-100 dark:bg-purple-900/30 text-purple-500 mb-3 shadow-inner flex-shrink-0">
+					<svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+					</svg>
+				</div>
+				<h3 class="font-black text-base sm:text-lg text-gray-900 dark:text-white mb-2 md:mb-4">اطلاعیه مهم امنیتی و وضعیت پروژه</h3>
+			</div>
+			<div class="hidden md:flex flex-col gap-2 w-full mt-auto">
+				<button onclick="downloadZeusSource()" class="w-full py-2 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-900/40 dark:hover:text-blue-300 font-bold rounded-xl text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5 cursor-pointer">
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
 					دریافت سورس‌کد
 				</button>
-				<button onclick="window.open('https://donatonion.ir-netlify.workers.dev/', '_blank')" class="flex-1 py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-400 dark:hover:bg-green-900/40 dark:hover:text-green-300 font-bold rounded-md text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5">
+				<button onclick="window.open('https://donatonion.ir-netlify.workers.dev/', '_blank')" class="w-full py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-400 dark:hover:bg-green-900/40 dark:hover:text-green-300 font-bold rounded-xl text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5 cursor-pointer">
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"></path></svg>
 					حمایت از پروژه
 				</button>
+				<button onclick="toggleInfoModal(false)" class="w-full py-2.5 bg-transparent border-2 border-purple-600 text-purple-700 hover:bg-purple-900/20 hover:text-purple-800 dark:border-purple-500 dark:text-purple-400 dark:hover:bg-purple-900/40 dark:hover:text-purple-300 font-black rounded-xl text-xs transition duration-300 shadow-sm cursor-pointer">
+					متوجه شدم
+				</button>
 			</div>
-			<button onclick="toggleInfoModal(false)" class="w-full py-2.5 bg-transparent border-2 border-purple-600 text-purple-700 hover:bg-purple-900/20 hover:text-purple-800 dark:border-purple-500 dark:text-purple-400 dark:hover:bg-purple-900/40 dark:hover:text-purple-300 font-black rounded-md text-sm transition duration-300 shadow-sm">
-				متوجه شدم
-			</button>
+		</div>
+		<div class="flex-1 min-w-0 flex flex-col justify-between">
+			<div class="text-xs text-gray-600 dark:text-gray-300 mb-4 md:mb-0 leading-relaxed font-medium text-justify space-y-2.5">
+				<p>
+					همراهان گرامی؛ با وجود مسدود شدن مکرر مخازن گیت‌هاب زئوس بر اثر گزارش‌های کذب و مغرضانه <strong>فروشندگان کانفیگ</strong>، ما مخزن جدیدی را برای دسترسی شما ایجاد کرده‌ایم؛ هرچند متاسفانه احتمال مسدود شدن مجدد آن همچنان وجود دارد.
+				</p>
+				<p>
+					این افراد سودجو با انتشار شایعات بی‌اساس مبنی بر ناامن بودن پنل، در تلاشند تا این پروژه کاملاً رایگان را تخریب کنند و منافع مالی خود را نجات دهند. اما ما تسلیم این کارشکنی‌ها نخواهیم شد.
+				</p>
+				<p>
+					پروژه زئوس همواره بر پایه شفافیت مطلق بنا شده است. سورس‌کد کامل در اختیار شماست تا بتوانید مستقلاً و حتی به کمک ابزارهای هوش مصنوعی آن را بررسی کرده و از سلامت و امنیت قطعی پروژه اطمینان حاصل کنید.
+				</p>
+				<p class="text-amber-600 dark:text-amber-400 font-bold text-center mt-2 border-t border-gray-100 dark:border-amoled-border/50 pt-2.5">
+					ادامه این مسیر پرفراز و نشیب و مقابله با این تخریب‌های سازمان‌یافته، بدون همراهی شما دشوار است. حمایت‌های شما، تنها پشتوانه ما برای زنده نگه داشتن زئوس است.
+				</p>
+			</div>
+			<div class="flex md:hidden flex-col gap-2 mt-auto">
+				<div class="flex flex-col sm:flex-row gap-2 w-full">
+					<button onclick="downloadZeusSource()" class="flex-1 py-2 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-900/40 dark:hover:text-blue-300 font-bold rounded-xl text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5">
+						<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
+						دریافت سورس‌کد
+					</button>
+					<button onclick="window.open('https://donatonion.ir-netlify.workers.dev/', '_blank')" class="flex-1 py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-400 dark:hover:bg-green-900/40 dark:hover:text-green-300 font-bold rounded-xl text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5">
+						<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"></path></svg>
+						حمایت از پروژه
+					</button>
+				</div>
+				<button onclick="toggleInfoModal(false)" class="w-full py-2.5 bg-transparent border-2 border-purple-600 text-purple-700 hover:bg-purple-900/20 hover:text-purple-800 dark:border-purple-500 dark:text-purple-400 dark:hover:bg-purple-900/40 dark:hover:text-purple-300 font-black rounded-xl text-sm transition duration-300 shadow-sm">
+					متوجه شدم
+				</button>
+			</div>
 		</div>
 		</div>
 	</div>
 </div>
 <div id="usage-warning-modal" class="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-orange-500/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-orange-100 dark:bg-orange-900/30 text-orange-500 mb-4 shadow-inner">
+	<div class="w-full max-w-md md:max-w-2xl bg-white dark:bg-amoled-card border border-orange-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row items-center md:text-right gap-4 md:gap-5">
+		<div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-500 mb-1 md:mb-0 shadow-inner flex-shrink-0">
 			<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
 		</div>
-		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-2">هشدار محدودیت درخواست روزانه</h3>
-		<p class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium">
-			درخواست‌های روزانه کلودفلر شما از ۹۰,۰۰۰ عبور کرده است. در صورت عبور از محدودیت رایگان ۱۰۰,۰۰۰ درخواست، دسترسی به پـنـل و اتصالات تا ساعت ۳:۳۰ بامداد (به وقت ایران) قطع خواهد شد.
-		</p>
-		<button onclick="closeUsageWarning()" class="w-full py-3.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-black rounded-md text-sm transition duration-300 shadow-lg">
+		<div class="flex-1 min-w-0">
+			<h3 class="font-black text-lg sm:text-xl text-gray-900 dark:text-white mb-2">هشدار محدودیت درخواست روزانه</h3>
+			<p class="text-xs sm:text-sm text-gray-600 dark:text-gray-400 leading-relaxed font-medium">
+				درخواست‌های روزانه کلودفلر شما از ۹۰,۰۰۰ عبور کرده است. در صورت عبور از محدودیت رایگان ۱۰۰,۰۰۰ درخواست، دسترسی به پـنـل و اتصالات تا ساعت ۳:۳۰ بامداد (به وقت ایران) قطع خواهد شد.
+			</p>
+		</div>
+		<button onclick="closeUsageWarning()" class="w-full md:w-36 flex-shrink-0 py-3 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-black rounded-xl text-sm transition duration-300 shadow-lg cursor-pointer">
 			متوجه شدم
 		</button>
 		</div>
 	</div>
 </div>
 <div id="free-panel-warning-modal" class="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border-4 border-red-500/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 text-red-500 mb-4 shadow-inner">
-			<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+	<div class="w-full max-w-md md:max-w-3xl bg-white dark:bg-amoled-card border-4 border-red-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row gap-5 items-center">
+		<div class="md:w-56 flex-shrink-0 flex flex-col items-center justify-center text-center md:border-l border-gray-200 dark:border-amoled-border md:pl-5">
+			<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 text-red-500 mb-3 shadow-inner">
+				<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+			</div>
+			<h3 class="font-black text-xl text-gray-900 dark:text-white">🚨 🛑 اخطار 🛑 🚨</h3>
+			<p class="hidden md:block text-[11px] text-gray-500 dark:text-slate-400 mt-2 font-medium leading-relaxed">لطفاً پیش از ادامه، قوانین استفاده رایگان را مطالعه و تأیید نمایید.</p>
 		</div>
-		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-3">🚨 🛑 اخطار 🛑 🚨</h3>
-		<div class="flex flex-col gap-2.5 mb-6">
-			<div class="px-3 py-2.5 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 rounded-lg text-blue-700 dark:text-blue-400 font-bold text-xs sm:text-sm shadow-sm">
-				این پـنـل کاملاً رایگان است
+		<div class="flex-1 min-w-0 w-full flex flex-col gap-3">
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+				<div class="px-3 py-2.5 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 rounded-xl text-blue-700 dark:text-blue-400 font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center">
+					این پـنـل کاملاً رایگان است
+				</div>
+				<div class="px-3 py-2.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl text-amber-700 dark:text-amber-400 font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center">
+					هرگونه فروش پـنـل یا کـانفـیگ‌های آن
+				</div>
+				<div class="px-3 py-2.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl text-amber-700 dark:text-amber-400 font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center">
+					انتشار کـانفـیگ‌ها برای گرفتن ممبر و بازدید
+				</div>
+				<div class="px-3 py-2.5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/50 rounded-xl text-red-700 dark:text-red-400 font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center">
+					کلاه‌برداری و رفتاری دور از انسانیت و شرافت است
+				</div>
+				<div class="sm:col-span-2 px-3 py-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800/50 rounded-xl text-green-700 dark:text-green-400 font-black text-sm shadow-sm">
+					لطفاً از پنل فقط به صورت شخصی و رایگان استفاده کنید
+				</div>
 			</div>
-			<div class="px-3 py-2.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-lg text-amber-700 dark:text-amber-400 font-bold text-xs sm:text-sm shadow-sm">
-				هرگونه فروش پـنـل یا کـانفـیگ‌های آن
+			<button id="free-panel-close-btn" class="relative overflow-hidden w-full h-12 bg-transparent border-2 border-green-800 text-green-900 hover:bg-green-800 hover:text-white dark:border-green-800 dark:text-green-700 dark:hover:bg-green-900 dark:hover:text-white font-black rounded-xl text-sm transition-transform duration-300 shadow-lg select-none" style="touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none;">
+				<div id="free-panel-progress" class="absolute right-0 top-0 h-full bg-green-500/20 dark:bg-green-500/30 w-0 pointer-events-none"></div>
+				<span class="relative z-10 pointer-events-none">برای تأیید ۲ ثانیه نگه دارید</span>
+			</button>
+			<div class="text-xs sm:text-sm font-bold text-gray-500 dark:text-zinc-400 select-none">
+				قوانین را می پذیرم
 			</div>
-			<div class="px-3 py-2.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-lg text-amber-700 dark:text-amber-400 font-bold text-xs sm:text-sm shadow-sm">
-				انتشار کـانفـیگ‌ها برای گرفتن ممبر و بازدید
-			</div>
-			<div class="px-3 py-2.5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/50 rounded-lg text-red-700 dark:text-red-400 font-bold text-xs sm:text-sm shadow-sm">
-				کلاه‌برداری و رفتاری دور از انسانیت و شرافت است
-			</div>
-			<div class="px-3 py-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800/50 rounded-lg text-green-700 dark:text-green-400 font-black text-sm shadow-sm mt-1">
-				لطفاً از پنل فقط به صورت شخصی و رایگان استفاده کنید
-			</div>
-		</div>
-		<button id="free-panel-close-btn" class="relative overflow-hidden w-full h-12 bg-transparent border-2 border-green-800 text-green-900 hover:bg-green-800 hover:text-white dark:border-green-800 dark:text-green-700 dark:hover:bg-green-900 dark:hover:text-white font-black rounded-md text-sm transition-transform duration-300 shadow-lg select-none" style="touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none;">
-			<div id="free-panel-progress" class="absolute right-0 top-0 h-full bg-green-500/20 dark:bg-green-500/30 w-0 pointer-events-none"></div>
-			<span class="relative z-10 pointer-events-none">برای تأیید ۲ ثانیه نگه دارید</span>
-		</button>
-		<div class="mt-3 text-xs sm:text-sm font-bold text-gray-500 dark:text-zinc-400 select-none">
-			قوانین را می پذیرم
 		</div>
 		</div>
 	</div>
@@ -9523,77 +9643,153 @@ const HTML_TEMPLATES = {
 	</div>
 </div>
 <div id="online-counter-warning-modal" class="fixed inset-0 z-[87] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-red-500/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 text-red-500 mb-4 shadow-inner">
+	<div class="w-full max-w-md md:max-w-2xl bg-white dark:bg-amoled-card border border-red-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row items-center md:text-right gap-4 md:gap-5">
+		<div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-red-100 dark:bg-red-900/30 text-red-500 mb-1 md:mb-0 shadow-inner flex-shrink-0">
 			<svg class="w-8 h-8 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
 		</div>
-		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-2">هشدار شمارنده آنلاین</h3>
-		<p class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium">
-			به دلیل ساختار کلودفلر، آمار شمارنده کاربران آنلاین دقیق نمی باشد؛ همچنین تست پینگ یا آپدیت لینک های ساب توسط کلاینت ممکن است به صورت موقت منجر به نمایش افزایش کاذب تعداد کاربران فعال گردد. </p>
-		<button onclick="closeOnlineCounterWarning()" class="w-full py-3.5 bg-transparent border-2 border-red-600 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-500 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-black rounded-md text-sm transition duration-300 shadow-lg">
+		<div class="flex-1 min-w-0">
+			<h3 class="font-black text-lg sm:text-xl text-gray-900 dark:text-white mb-2">هشدار شمارنده آنلاین</h3>
+			<p class="text-xs sm:text-sm text-gray-600 dark:text-gray-400 leading-relaxed font-medium">
+				به دلیل ساختار کلودفلر، آمار شمارنده کاربران آنلاین دقیق نمی باشد؛ همچنین تست پینگ یا آپدیت لینک های ساب توسط کلاینت ممکن است به صورت موقت منجر به نمایش افزایش کاذب تعداد کاربران فعال گردد. </p>
+		</div>
+		<button onclick="closeOnlineCounterWarning()" class="w-full md:w-36 flex-shrink-0 py-3 bg-transparent border-2 border-red-600 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-500 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-black rounded-xl text-sm transition duration-300 shadow-lg cursor-pointer">
 			متوجه شدم
 		</button>
 		</div>
 	</div>
 </div>
 <div id="pattng-info-modal" class="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-green-500/50 dark:border-[#33FB1F]/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-green-500/10 dark:bg-[#33FB1F]/10 text-green-600 dark:text-[#33FB1F] mb-4 shadow-sm dark:shadow-[0_0_15px_rgba(51,251,31,0.2)]">
-			<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+	<div class="w-full max-w-md md:max-w-3xl bg-white dark:bg-amoled-card border border-green-500/50 dark:border-[#33FB1F]/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row gap-5 items-center md:items-stretch">
+		<div class="md:w-1/2 flex flex-col justify-center items-center md:items-start md:text-right">
+			<div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-green-500/10 dark:bg-[#33FB1F]/10 text-green-600 dark:text-[#33FB1F] mb-3 shadow-sm dark:shadow-[0_0_15px_rgba(51,251,31,0.2)]">
+				<svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+			</div>
+			<h3 class="font-black text-lg sm:text-xl text-gray-900 dark:text-white mb-2">توجه: پیش‌نیاز استفاده از این تنظیمات</h3>
+			<p class="text-xs sm:text-sm text-gray-600 dark:text-gray-400 leading-relaxed font-medium">
+				برای استفاده از این تنظیمات (<b>dialMode</b>، <b>Cipher Suites</b> و <b>Mask</b>)، استفاده از اپلیکیشن‌های سازگار یعنی <span class="text-green-600 dark:text-[#33FB1F] font-bold">PattNG (اندروید)</span>، <span class="text-green-600 dark:text-[#33FB1F] font-bold">ArasClient (اندروید)</span> یا <span class="text-green-600 dark:text-[#33FB1F] font-bold">PattN (ویندوز)</span> توصیه می‌شود؛ در کلاینت‌های دیگر ممکن است این قابلیت‌ها اعمال نشوند یا باعث خطای اتصال شوند.
+			</p>
 		</div>
-		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-2">توجه: پیش‌نیاز استفاده از این تنظیمات</h3>
-		<p class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium">
-			برای استفاده از این تنظیمات (<b>dialMode</b>، <b>Cipher Suites</b> و <b>Mask</b>)، استفاده از اپلیکیشن‌های سازگار یعنی <span class="text-green-600 dark:text-[#33FB1F] font-bold">PattNG (اندروید)</span>، <span class="text-green-600 dark:text-[#33FB1F] font-bold">ArasClient (اندروید)</span> یا <span class="text-green-600 dark:text-[#33FB1F] font-bold">PattN (ویندوز)</span> توصیه می‌شود؛ در کلاینت‌های دیگر ممکن است این قابلیت‌ها اعمال نشوند یا باعث خطای اتصال شوند.
-		</p>
-		<div class="flex flex-col gap-3">
-			<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-				<a data-app-id="android-pattng" href="https://github.com/patterniha/PattNG/releases/latest" target="_blank" class="w-full py-3 px-2 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-md text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
+		<div class="w-full md:w-1/2 flex flex-col justify-between gap-2.5 md:border-r border-gray-200 dark:border-amoled-border md:pr-5">
+			<div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-2">
+				<a data-app-id="android-pattng" href="https://github.com/patterniha/PattNG/releases/latest" target="_blank" class="w-full py-2.5 px-3 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-xl text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
 					<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
 					<span>اندروید (PattNG)</span>
 					<span data-app-ver dir="ltr" class="hidden px-1.5 py-0.5 rounded bg-green-600/15 dark:bg-[#33FB1F]/20 font-mono text-[9px] font-bold"></span>
 				</a>
-				<a data-app-id="android-arasclient" href="https://github.com/ArasTey/ArasClient/releases/latest" target="_blank" class="w-full py-3 px-2 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-md text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
+				<a data-app-id="android-arasclient" href="https://github.com/ArasTey/ArasClient/releases/latest" target="_blank" class="w-full py-2.5 px-3 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-xl text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
 					<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
 					<span>اندروید (ArasClient)</span>
 					<span data-app-ver dir="ltr" class="hidden px-1.5 py-0.5 rounded bg-green-600/15 dark:bg-[#33FB1F]/20 font-mono text-[9px] font-bold"></span>
 				</a>
-				<a data-app-id="windows-pattn" href="https://github.com/patterniha/PattN/releases/latest/download/PattN-windows-64.zip" target="_blank" class="sm:col-span-2 w-full py-3 px-2 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-md text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
+				<a data-app-id="windows-pattn" href="https://github.com/patterniha/PattN/releases/latest/download/PattN-windows-64.zip" target="_blank" class="sm:col-span-2 md:col-span-1 w-full py-2.5 px-3 bg-green-50/80 hover:bg-green-100 dark:bg-[#33FB1F]/10 dark:hover:bg-[#33FB1F]/20 text-green-700 dark:text-[#33FB1F] border border-green-500/50 dark:border-[#33FB1F]/50 font-black rounded-xl text-xs transition duration-300 shadow-sm dark:shadow-[0_0_10px_rgba(51,251,31,0.2)] flex items-center justify-center gap-1.5 flex-wrap">
 					<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
 					<span>ویندوز (PattN)</span>
 					<span data-app-ver dir="ltr" class="hidden px-1.5 py-0.5 rounded bg-green-600/15 dark:bg-[#33FB1F]/20 font-mono text-[9px] font-bold"></span>
 				</a>
 			</div>
-			<button onclick="togglePattNgModal(false)" class="w-full py-3.5 bg-red-50/70 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/50 border-2 border-red-500 text-red-600 dark:text-red-400 font-bold rounded-md text-sm transition duration-300 mt-1 shadow-sm">
+			<button onclick="togglePattNgModal(false)" class="w-full py-3 bg-red-50/70 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/50 border-2 border-red-500 text-red-600 dark:text-red-400 font-bold rounded-xl text-sm transition duration-300 shadow-sm cursor-pointer">
 				فهمیدم
 			</button>
 		</div>
 		</div>
 	</div>
 </div>
-<div id="config-count-warning-modal" class="fixed inset-0 z-[88] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-amber-500/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-500 mb-4 shadow-inner">
-			<svg class="w-8 h-8 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+<div id="config-count-warning-modal" class="fixed inset-0 z-[88] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
+	<div class="w-full max-w-lg md:max-w-4xl lg:max-w-5xl bg-white dark:bg-[#0b1222] border-2 border-amber-500/40 dark:border-[#1e3a5f] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="px-5 py-4 border-b border-gray-200 dark:border-[#1e3a5f] flex items-center justify-between gap-3 bg-gray-50/80 dark:bg-[#050913]/80 flex-shrink-0">
+			<div class="flex items-center gap-3 min-w-0">
+				<div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-500 flex items-center justify-center flex-shrink-0 shadow-sm">
+					<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
+				</div>
+				<div class="text-right min-w-0">
+					<h3 class="font-black text-base sm:text-lg text-gray-900 dark:text-[#f0f3f6] leading-tight">فرمول محاسبه تعداد کانفیگ‌ها</h3>
+					<p class="text-[11px] text-gray-500 dark:text-slate-400 font-medium mt-0.5">تعداد نهایی مجموع بخش‌های فعال زیر است</p>
+				</div>
+			</div>
+			<button type="button" onclick="closeConfigCountWarning()" class="p-2 rounded-lg border-2 border-red-500/70 text-red-500 hover:bg-red-500/10 transition active:scale-95 flex-shrink-0 cursor-pointer" title="بستن">
+				<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+			</button>
 		</div>
-		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-3">محاسبه تعداد کانفیگ‌ها</h3>
-		<p class="text-sm text-gray-600 dark:text-gray-400 mb-4 leading-relaxed font-medium">
-			تعداد کل کانفیگ‌های هر کاربر از این فرمول به دست می‌آید
-		</p>
-		<div class="bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-700 rounded-md py-3 px-1 mb-2 text-[7.5px] min-[360px]:text-[8.5px] sm:text-[11px] tracking-tighter font-bold text-gray-800 dark:text-zinc-200 text-center shadow-inner whitespace-nowrap overflow-hidden flex justify-center items-center" dir="rtl">
-			۳ + (تعداد لوکیشن‌ها) × (تعداد آی‌پی تمیز) × (تعداد پورت) × (تعداد پروتکل) × (تعداد ECH)
-		</div>
-		<p class="text-[10px] text-gray-500 dark:text-gray-400 mb-4 font-medium leading-relaxed">
-			 منظور از لوکیشن‌ها، مجموع پروکسی‌های وارد شده است. در صورت فعال بودن بسترهای <b>XHTTP</b> یا <b>gRPC</b>، کانفیگ‌های آن‌ها فقط روی پورت ۴۴۳ (بدون ضرب شدن در سایر پورت‌ها) اضافه می‌شوند.
-		</p>
-		<div class="text-[11px] text-amber-700 dark:text-amber-500 mb-6 leading-relaxed font-bold bg-amber-50 dark:bg-amber-950/20 p-3 rounded text-right border border-amber-200 dark:border-amber-900/50">
-			⚠️ <b>توصیه مهم:</b> برای جلوگیری از زیاد شدن کانفیگ‌ها و در نتیجه سنگین شدن و هنگ کردن نرم‌افزار کاربر، پیشنهاد می‌شود پورت‌های کمتری انتخاب کنید و تعداد آی‌پی‌های تمیز را در حد معقول نگه دارید.
-		</div>
-		<button onclick="closeConfigCountWarning()" class="w-full py-3.5 bg-transparent border-2 border-amber-600 text-amber-700 hover:bg-amber-900/20 hover:text-amber-800 dark:border-amber-500 dark:text-amber-500 dark:hover:bg-amber-900/40 dark:hover:text-amber-400 font-black rounded-md text-sm transition duration-300 shadow-lg">
-			متوجه شدم
-		</button>
+		<div class="p-4 sm:p-5 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar text-right">
+			<div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-stretch">
+				<div class="md:col-span-8 flex flex-col gap-3 justify-between">
+					<div class="p-3.5 rounded-xl bg-emerald-50/60 dark:bg-[#050913] border border-emerald-200 dark:border-emerald-500/40 space-y-2">
+						<div class="flex items-center justify-between gap-2 flex-wrap">
+							<span class="text-xs font-black text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+								<span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+								<span>بستر WebSocket (پروتکل‌های VLESS و Trojan)</span>
+							</span>
+							<span class="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">در صورت روشن بودن WS</span>
+						</div>
+						<div class="flex items-center flex-nowrap gap-1.5 text-[10.5px] sm:text-[11.5px] font-bold text-gray-800 dark:text-slate-200 whitespace-nowrap overflow-x-auto pb-0.5 custom-scrollbar" dir="rtl">
+							<span>لوکیشن‌ها</span>
+							<span class="text-emerald-600 dark:text-emerald-400 font-black">×</span>
+							<span>آی‌پی‌ها / جفت‌های dialMode</span>
+							<span class="text-emerald-600 dark:text-emerald-400 font-black">×</span>
+							<span>پورت‌های WS</span>
+							<span class="text-emerald-600 dark:text-emerald-400 font-black">×</span>
+							<span>تعداد پروتکل (۱ یا ۲)</span>
+							<span class="text-emerald-600 dark:text-emerald-400 font-black">×</span>
+							<span>تعداد ECH</span>
+						</div>
+					</div>
+					<div class="p-3.5 rounded-xl bg-cyan-50/60 dark:bg-[#050913] border border-cyan-200 dark:border-cyan-500/40 space-y-2">
+						<div class="flex items-center justify-between gap-2 flex-wrap">
+							<span class="text-xs font-black text-cyan-700 dark:text-cyan-300 flex items-center gap-1.5">
+								<span class="w-2 h-2 rounded-full bg-cyan-500"></span>
+								<span>بسترهای XHTTP و gRPC (فقط پورت ۴۴۳)</span>
+							</span>
+							<span class="text-[10px] px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 font-bold">بدون ضرب در سایر پورت‌ها</span>
+						</div>
+						<div class="flex items-center flex-nowrap gap-1.5 text-[10.5px] sm:text-[11.5px] font-bold text-gray-800 dark:text-slate-200 whitespace-nowrap overflow-x-auto pb-0.5 custom-scrollbar" dir="rtl">
+							<span>لوکیشن‌ها</span>
+							<span class="text-cyan-600 dark:text-cyan-400 font-black">×</span>
+							<span>آی‌پی‌ها / جفت‌های dialMode</span>
+							<span class="text-cyan-600 dark:text-cyan-400 font-black">×</span>
+							<span>حالت‌های فعال (XHTTP VLESS / gRPC)</span>
+							<span class="text-cyan-600 dark:text-cyan-400 font-black">×</span>
+							<span>تعداد ECH</span>
+						</div>
+					</div>
+					<div class="p-3.5 rounded-xl bg-yellow-50/60 dark:bg-[#050913] border border-yellow-300/70 dark:border-yellow-500/40 space-y-2">
+						<div class="flex items-center justify-between gap-2 flex-wrap">
+							<span class="text-xs font-black text-yellow-700 dark:text-yellow-300 flex items-center gap-1.5">
+								<span class="w-2 h-2 rounded-full bg-yellow-500"></span>
+								<span>پروتکل Shadowsocks (فقط روی WS و بدون dialMode)</span>
+							</span>
+						</div>
+						<div class="flex items-center flex-nowrap gap-1.5 text-[10.5px] sm:text-[11.5px] font-bold text-gray-800 dark:text-slate-200 whitespace-nowrap overflow-x-auto pb-0.5 custom-scrollbar" dir="rtl">
+							<span>لوکیشن‌ها</span>
+							<span class="text-yellow-600 dark:text-yellow-400 font-black">×</span>
+							<span>تعداد آی‌پی</span>
+							<span class="text-yellow-600 dark:text-yellow-400 font-black">×</span>
+							<span>پورت‌های WS</span>
+							<span class="text-yellow-600 dark:text-yellow-400 font-black">×</span>
+							<span>تعداد ECH</span>
+						</div>
+					</div>
+				</div>
+				<div class="md:col-span-4 flex flex-col gap-3 justify-between">
+					<div class="p-3 rounded-xl bg-gray-50 dark:bg-[#050913] border border-gray-200 dark:border-[#1e3a5f] flex items-center justify-between gap-2">
+						<div class="min-w-0">
+							<div class="text-xs font-black text-gray-800 dark:text-zinc-100">کانفیگ‌های اطلاع‌رسانی سیستم</div>
+							<div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5 leading-snug">نمایش حجم، زمان و وضعیت اکانت در ابتدای ساب</div>
+						</div>
+						<span class="px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-[#121c35] border border-slate-300 dark:border-[#1e3a5f] text-slate-800 dark:text-blue-300 font-mono text-xs font-black flex-shrink-0" dir="ltr">+ 3</span>
+					</div>
+					<div class="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/25 border border-blue-200 dark:border-blue-500/35 text-[10.5px] text-blue-800 dark:text-blue-300 leading-relaxed font-medium">
+						💡 <b>نکته هوشمند:</b> لوکیشن‌ها برابر است با مجموع «اتصال مستقیم» و «پروکسی‌های کاربر». همچنین در <b>dialMode چندتایی</b>، هر دامنه طعمه فقط با dialMode خودش جفت می‌شود تا کانفیگ اضافی ساخته نشود.
+					</div>
+					<div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/25 border border-amber-300/80 dark:border-amber-500/45 text-[10.5px] text-amber-800 dark:text-amber-300 leading-relaxed font-bold">
+						⚠️ <b>توصیه مهم:</b> برای جلوگیری از زیاد شدن کانفیگ‌ها و سنگین شدن کلاینت کاربر، پورت‌ها و آی‌پی‌ها را در حد نیاز نگه دارید.
+					</div>
+					<button onclick="closeConfigCountWarning()" class="w-full py-2.5 bg-amber-500/10 hover:bg-amber-500/20 border-2 border-amber-500/70 text-amber-700 dark:text-amber-300 font-black rounded-xl text-sm transition active:scale-[0.98] shadow-sm cursor-pointer">
+						متوجه شدم
+					</button>
+				</div>
+			</div>
 		</div>
 	</div>
 </div>
@@ -9875,8 +10071,9 @@ const HTML_TEMPLATES = {
 										<div>
 											<label class="block text-[11px] font-bold text-gray-500 dark:text-zinc-400 mb-1 flex items-center gap-1.5">
 												<span>محدودیت کاربر</span>
-												<button type="button" onclick="openOnlineCounterWarning();" class="text-red-500 hover:text-red-400 cursor-pointer inline-flex items-center animate-sym-bounce hover:animate-none transition-transform hover:scale-125" title="هشدار مهم">
-													<svg class="w-4 h-4 drop-shadow-[0_0_6px_rgba(239,68,68,0.9)] dark:drop-shadow-[0_0_8px_rgba(248,113,113,1)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+												<button type="button" onclick="openOnlineCounterWarning();" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-red-500/15 dark:bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/45 dark:border-red-500/55 rounded-md text-[10px] font-black leading-none hover:bg-red-500/25 active:scale-95 transition-colors shadow-sm zeus-important-blink-red cursor-pointer whitespace-nowrap flex-shrink-0" title="هشدار مهم">
+													<svg class="w-3 h-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-5a5 5 0 0110 0v5"></path><path d="M5 18h14a1 1 0 011 1v1a1 1 0 01-1 1H5a1 1 0 01-1-1v-1a1 1 0 011-1z"></path><path d="M12 2v3"></path><path d="M4.93 5.93l2.12 2.12"></path><path d="M19.07 5.93l-2.12 2.12"></path></svg>
+													<span>مهم</span>
 												</button>
 											</label>
 											<div class="relative">
@@ -9967,7 +10164,6 @@ const HTML_TEMPLATES = {
 										<span class="w-2 h-2 rounded-full bg-blue-500"></span>
 										<span>پورت‌های اتصال WebSocket</span>
 									</h4>
-									<span id="ws-ports-http-note" class="hidden text-[9.5px] font-bold px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 whitespace-nowrap">XHTTP / gRPC روی ۴۴۳ TLS</span>
 								</div>
 								<div id="ws-ports-disabled-banner" class="hidden p-2.5 bg-cyan-50/80 dark:bg-cyan-950/30 border border-cyan-300/70 dark:border-cyan-800/60 rounded-lg text-[10px] font-bold text-cyan-800 dark:text-cyan-300 leading-relaxed">
 									بستر WebSocket غیرفعال است؛ کانفیگ‌های XHTTP و gRPC به‌صورت خودکار فقط روی پورت ۴۴۳ (TLS • HTTP/2) تولید می‌شوند.
@@ -10440,7 +10636,7 @@ const HTML_TEMPLATES = {
 		</div>
 	</div>
 <div id="ip-selector-modal" class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-sm bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden transition-all transform duration-300 opacity-0 scale-95 ease-out flex flex-col max-h-[90vh]">
+	<div class="w-full max-w-sm md:max-w-2xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden transition-all transform duration-300 opacity-0 scale-95 ease-out flex flex-col max-h-[90vh]">
 		<div class="px-5 py-4 border-b border-gray-150 dark:border-amoled-border flex justify-between items-center bg-gray-50/70 dark:bg-amoled-bg/60 flex-shrink-0">
 			<div class="flex items-center gap-3">
 				<div class="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold shadow-sm">
@@ -10450,7 +10646,7 @@ const HTML_TEMPLATES = {
 					<h3 class="font-black text-gray-900 dark:text-zinc-100 text-sm tracking-tight">مخزن آی‌پی تمیز</h3>
 				</div>
 			</div>
-			<button type="button" onclick="toggleIpSelectorModal(false)" class="p-2 rounded-lg bg-transparent border-2 border-red-500 text-red-600 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all duration-200 shadow-sm" title="بستن">
+			<button type="button" onclick="toggleIpSelectorModal(false)" class="p-2 rounded-lg bg-transparent border-2 border-red-500 text-red-600 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all duration-200 shadow-sm cursor-pointer" title="بستن">
 				<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
@@ -10463,8 +10659,8 @@ const HTML_TEMPLATES = {
 				Loading IPs...
 			</div>
 			<div id="ip-selection-form" class="space-y-4">
-				<div class="p-4 bg-gray-50/70 dark:bg-amoled-input/30 border border-gray-200/70 dark:border-amoled-border rounded-xl space-y-3">
-					<div>
+				<div class="p-4 bg-gray-50/70 dark:bg-amoled-input/30 border border-gray-200/70 dark:border-amoled-border rounded-xl grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
+					<div class="md:col-span-5">
 						<label class="block text-xs font-black text-gray-700 dark:text-zinc-200 mb-1.5 flex items-center gap-1.5">
 							<span class="w-2 h-2 rounded-full bg-emerald-500"></span> نوع آدرس
 						</label>
@@ -10483,46 +10679,48 @@ const HTML_TEMPLATES = {
 							</label>
 						</div>
 					</div>
-					<div>
+					<div class="md:col-span-4">
 						<label class="block text-xs font-black text-gray-700 dark:text-zinc-200 mb-1.5 flex items-center gap-1.5">
 							<span class="w-2 h-2 rounded-full bg-blue-500"></span> اوپراتور
 						</label>
-						<select id="ip-operator-select" class="w-full px-3 py-2.5 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-gray-800 dark:text-zinc-100 cursor-pointer shadow-sm transition">
+						<select id="ip-operator-select" class="w-full px-3 py-2 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-gray-800 dark:text-zinc-100 cursor-pointer shadow-sm transition">
 							<option value="all">همه (توصیه شده)</option>
 						</select>
 					</div>
-					<div>
+					<div class="md:col-span-3">
 						<label class="block text-xs font-black text-gray-700 dark:text-zinc-200 mb-1.5 flex items-center gap-1.5">
 							<span class="w-2 h-2 rounded-full bg-purple-500"></span> تعداد
 						</label>
-						<input type="number" id="ip-count-input" min="1" max="500" value="20" dir="ltr" class="w-full px-3 py-2.5 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-xs font-mono text-center font-semibold text-gray-800 dark:text-zinc-100 shadow-sm transition">
+						<input type="number" id="ip-count-input" min="1" max="500" value="20" dir="ltr" class="w-full px-3 py-2 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-xs font-mono text-center font-semibold text-gray-800 dark:text-zinc-100 shadow-sm transition">
 					</div>
 				</div>
-				<div class="pt-2 flex gap-3">
-					<button type="button" onclick="toggleIpSelectorModal(false)" class="flex-1 py-2.5 bg-transparent border-2 border-red-600 text-red-600 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 font-bold rounded-xl text-xs sm:text-sm transition shadow-sm">لغو</button>
-					<button type="button" onclick="applySelectedIps()" class="flex-1 py-2.5 bg-transparent border-2 border-green-600 text-green-600 dark:text-green-500 hover:bg-green-50 dark:hover:bg-green-900/20 font-black rounded-xl text-xs sm:text-sm transition shadow-lg">دریافت</button>
+				<div class="pt-1 flex gap-3 md:justify-end">
+					<button type="button" onclick="toggleIpSelectorModal(false)" class="flex-1 md:flex-initial md:w-32 py-2.5 bg-transparent border-2 border-red-600 text-red-600 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 font-bold rounded-xl text-xs sm:text-sm transition shadow-sm cursor-pointer">لغو</button>
+					<button type="button" onclick="applySelectedIps()" class="flex-1 md:flex-initial md:w-44 py-2.5 bg-transparent border-2 border-green-600 text-green-600 dark:text-green-500 hover:bg-green-50 dark:hover:bg-green-900/20 font-black rounded-xl text-xs sm:text-sm transition shadow-lg cursor-pointer">دریافت</button>
 				</div>
 			</div>
 		</div>
 	</div>
 </div>
 <div id="ip-scanner-modal" class="fixed inset-0 z-[65] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-lg bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-xl overflow-hidden transition-all transform duration-300 opacity-0 scale-95 ease-out flex flex-col max-h-[90vh]">
+	<div class="w-full max-w-lg md:max-w-4xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden transition-all transform duration-300 opacity-0 scale-95 ease-out flex flex-col max-h-[90vh]">
 		<div class="px-6 py-4 border-b border-gray-150 dark:border-amoled-border flex justify-between items-center bg-gray-50 dark:bg-zinc-900/50 flex-shrink-0">
 			<h3 class="font-bold text-gray-900 dark:text-zinc-100 text-sm flex items-center gap-2">
 				<svg class="w-4 h-4 text-sky-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
 				اسکنر اختصاصی آی‌پی تمیز
 			</h3>
-			<button type="button" onclick="toggleIpScannerModal(false)" class="p-1.5 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm">
+			<button type="button" onclick="toggleIpScannerModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
 		<div class="p-5 space-y-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-			<div id="ip-scanner-dialmode-warning" class="hidden p-3 bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/70 rounded-md flex items-start gap-2 shadow-sm">
+			<div id="ip-scanner-dialmode-warning" class="hidden p-3 bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/70 rounded-xl flex items-start gap-2 shadow-sm">
 				<svg class="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
 				<span id="ip-scanner-dialmode-warning-text" class="text-[11px] font-bold text-amber-800 dark:text-amber-300 leading-relaxed"></span>
 			</div>
-			<div class="border border-green-200 dark:border-green-900/50 bg-green-50/50 dark:bg-green-900/10 rounded-md p-4 shadow-sm">
+			<div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+			<div class="border border-green-200 dark:border-green-900/50 bg-green-50/50 dark:bg-green-900/10 rounded-xl p-4 shadow-sm flex flex-col justify-between">
+				<div>
 				<div class="flex items-center gap-2 mb-2">
 					<svg class="w-5 h-5 text-green-600 dark:text-green-500" fill="currentColor" viewBox="0 0 24 24"><path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4482.9993.9993.0004.5511-.4482.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4482.9993.9993 0 .5511-.4482.9997-.9993.9997m11.4045-6.02L19.695 6.183c.1568-.2716.0637-.6182-.2079-.7754-.2716-.1564-.6183-.0633-.775.2082l-1.8584 3.2185c-1.3853-.6328-2.9697-.9881-4.6644-.9881-1.6946 0-3.279.3553-4.664.9881L5.6664 5.6158c-.1567-.2715-.5038-.3646-.775-.2082-.2716.1572-.3647.5038-.2079.7754l1.8136 3.1385C2.963 11.2384 1.1571 14.5422 1 18.4234h22c-.1572-3.8812-1.963-7.185-5.4955-9.102"/></svg>
 					<h4 class="font-black text-sm text-green-700 dark:text-green-400">کاربران موبایل (Pydroid 3)</h4>
@@ -10530,15 +10728,17 @@ const HTML_TEMPLATES = {
 				<p class="text-[11px] text-gray-600 dark:text-gray-400 mb-3 leading-relaxed font-medium">
 					اپلیکیشن <a href="https://play.google.com/store/apps/details?id=ru.iiec.pydroid3" target="_blank" class="text-blue-500 hover:text-blue-600 dark:text-blue-400 font-bold underline">Pydroid 3</a> را نصب کنید. از منوی کناری برنامه وارد بخش <b>Terminal</b> شوید و کد زیر را اجرا کنید؛ سپس آدرس <code class="bg-white dark:bg-zinc-800 px-1 py-0.5 rounded text-blue-500 font-bold shadow-sm" dir="ltr">http://127.0.0.1:8000</code> را در مرورگر باز کنید.
 				</p>
+				</div>
 				<div class="flex flex-col gap-2">
-					<div class="w-full bg-gray-100 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-md p-2.5 text-[10px] font-mono text-left text-gray-800 dark:text-zinc-300 break-all select-all overflow-x-auto whitespace-pre-wrap max-h-24 overflow-y-auto overscroll-contain" dir="ltr">python -c "import urllib.request; req = urllib.request.Request('https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo.workers.dev/zeus-scanner.txt', headers={'User-Agent': 'Mozilla/5.0'}); exec(urllib.request.urlopen(req).read().decode('utf-8').split('---PYTH' + 'ON---')[1].split('---POWERSHELL---')[0].strip())"</div>
-					<button type="button" onclick="copyScannerCode('python -c &quot;import urllib.request; req = urllib.request.Request(\\'https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo.workers.dev/zeus-scanner.txt\\', headers={\\'User-Agent\\': \\'Mozilla/5.0\\'}); exec(urllib.request.urlopen(req).read().decode(\\'utf-8\\').split(\\'---PYTH\\' + \\'ON---\\')[1].split(\\'---POWERSHELL---\\')[0].strip())&quot;', this)" class="w-full flex items-center justify-center gap-1.5 py-2 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-700/80 rounded text-xs font-bold transition shadow-sm">
+					<div class="w-full bg-gray-100 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-lg p-2.5 text-[10px] font-mono text-left text-gray-800 dark:text-zinc-300 break-all select-all overflow-x-auto whitespace-pre-wrap max-h-24 overflow-y-auto overscroll-contain" dir="ltr">python -c "import urllib.request; req = urllib.request.Request('https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo.workers.dev/zeus-scanner.txt', headers={'User-Agent': 'Mozilla/5.0'}); exec(urllib.request.urlopen(req).read().decode('utf-8').split('---PYTH' + 'ON---')[1].split('---POWERSHELL---')[0].strip())"</div>
+					<button type="button" onclick="copyScannerCode('python -c &quot;import urllib.request; req = urllib.request.Request(\\'https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo.workers.dev/zeus-scanner.txt\\', headers={\\'User-Agent\\': \\'Mozilla/5.0\\'}); exec(urllib.request.urlopen(req).read().decode(\\'utf-8\\').split(\\'---PYTH\\' + \\'ON---\\')[1].split(\\'---POWERSHELL---\\')[0].strip())&quot;', this)" class="w-full flex items-center justify-center gap-1.5 py-2 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-700/80 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer">
 						<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
 						<span>کپی کد Pydroid</span>
 					</button>
 				</div>
 			</div>
-			<div class="border border-blue-200 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-900/10 rounded-md p-4 shadow-sm">
+			<div class="border border-blue-200 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-900/10 rounded-xl p-4 shadow-sm flex flex-col justify-between">
+				<div>
 				<div class="flex items-center gap-2 mb-2">
 					<svg class="w-5 h-5 text-blue-600 dark:text-blue-500" fill="currentColor" viewBox="0 0 24 24"><path d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-13.051-1.801"/></svg>
 					<h4 class="font-black text-sm text-blue-700 dark:text-blue-400">کاربران ویندوز (CMD)</h4>
@@ -10546,30 +10746,34 @@ const HTML_TEMPLATES = {
 				<p class="text-[11px] text-gray-600 dark:text-gray-400 mb-3 leading-relaxed font-medium">
 					محیط <code class="font-bold">CMD</code>را در ویندوز باز کنید و کد زیر را برای اجرای اسکنر در آن پیست کنید و اینتر بزنید.
 				</p>
+				</div>
 				<div class="flex flex-col gap-2">
-					<div class="w-full bg-gray-100 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-md p-2.5 text-[10px] font-mono text-left text-gray-800 dark:text-zinc-300 break-all select-all overflow-x-auto whitespace-pre-wrap max-h-24 overflow-y-auto overscroll-contain" dir="ltr">powershell -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13; $wc = New-Object System.Net.WebClient; $wc.Encoding = [System.Text.Encoding]::UTF8; $text = ($wc.DownloadString('https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo.workers.dev/zeus-scanner.txt') -split '---POWERSHELL---')[1].Trim(); [IO.File]::WriteAllText('zeus-scanner.ps1', $text, [System.Text.Encoding]::UTF8); .\zeus-scanner.ps1"</div>
-					<button type="button" onclick="copyScannerCode('powershell -ExecutionPolicy Bypass -Command &quot;[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13; $wc = New-Object System.Net.WebClient; $wc.Encoding = [System.Text.Encoding]::UTF8; $text = ($wc.DownloadString(\\'https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo.workers.dev/zeus-scanner.txt\\') -split \\'---POWERSHELL---\\')[1].Trim(); [IO.File]::WriteAllText(\\'zeus-scanner.ps1\\', $text, [System.Text.Encoding]::UTF8); .\\\\zeus-scanner.ps1&quot;', this)" class="w-full flex items-center justify-center gap-1.5 py-2 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-700/80 rounded text-xs font-bold transition shadow-sm">
+					<div class="w-full bg-gray-100 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-lg p-2.5 text-[10px] font-mono text-left text-gray-800 dark:text-zinc-300 break-all select-all overflow-x-auto whitespace-pre-wrap max-h-24 overflow-y-auto overscroll-contain" dir="ltr">powershell -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13; $wc = New-Object System.Net.WebClient; $wc.Encoding = [System.Text.Encoding]::UTF8; $text = ($wc.DownloadString('https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo.workers.dev/zeus-scanner.txt') -split '---POWERSHELL---')[1].Trim(); [IO.File]::WriteAllText('zeus-scanner.ps1', $text, [System.Text.Encoding]::UTF8); .\zeus-scanner.ps1"</div>
+					<button type="button" onclick="copyScannerCode('powershell -ExecutionPolicy Bypass -Command &quot;[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13; $wc = New-Object System.Net.WebClient; $wc.Encoding = [System.Text.Encoding]::UTF8; $text = ($wc.DownloadString(\\'https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo.workers.dev/zeus-scanner.txt\\') -split \\'---POWERSHELL---\\')[1].Trim(); [IO.File]::WriteAllText(\\'zeus-scanner.ps1\\', $text, [System.Text.Encoding]::UTF8); .\\\\zeus-scanner.ps1&quot;', this)" class="w-full flex items-center justify-center gap-1.5 py-2 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-700/80 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer">
 						<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
 						<span>کپی کد CMD</span>
 					</button>
 				</div>
 			</div>
+			</div>
 		</div>
-		<div class="p-4 border-t border-gray-150 dark:border-amoled-border bg-gray-50 dark:bg-zinc-900/50 flex-shrink-0">
-			<button type="button" onclick="toggleIpScannerModal(false)" class="w-full py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-md text-xs transition shadow-sm">بستن صفحه</button>
+		<div class="p-4 border-t border-gray-150 dark:border-amoled-border bg-gray-50 dark:bg-zinc-900/50 flex-shrink-0 flex md:justify-end">
+			<button type="button" onclick="toggleIpScannerModal(false)" class="w-full md:w-40 py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-xl text-xs transition shadow-sm cursor-pointer">بستن صفحه</button>
 		</div>
 	</div>
 </div>
 <div id="proxy-selector-modal" class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-xl overflow-hidden flex flex-col max-h-[90vh] transition-all transform duration-300 opacity-0 scale-95 ease-out">
+	<div class="w-full max-w-md md:max-w-4xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-all transform duration-300 opacity-0 scale-95 ease-out">
 		<div class="px-6 py-4 border-b border-gray-150 dark:border-amoled-border flex justify-between items-center bg-gray-50 dark:bg-zinc-900/50 flex-shrink-0">
 			<h3 class="font-bold text-gray-900 dark:text-zinc-100 text-sm">مخزن پـروکـسـی‌های آی‌پی ثابت</h3>
-			<button type="button" onclick="toggleProxySelectorModal(false)" class="p-1.5 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm">
+			<button type="button" onclick="toggleProxySelectorModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
 		<div class="p-5 space-y-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-			<div class="p-4 bg-green-50 dark:bg-green-900/10 border border-green-200 dark:border-green-500/30 rounded-md relative">
+			<div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+			<div class="p-4 bg-green-50 dark:bg-green-900/10 border border-green-200 dark:border-green-500/30 rounded-xl relative flex flex-col justify-between">
+				<div>
 				<h4 class="text-[13px] font-black text-green-700 dark:text-green-400 mb-2 flex items-center gap-1.5">
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
 					پـروکـسـی‌های اختصاصی (VIP)
@@ -10578,12 +10782,13 @@ const HTML_TEMPLATES = {
 					پـروکـسـی‌های اهدایی از طرف کاربران. کیفیت بالا و بدون نیاز به اسکن.
 				</p>
 				<div class="flex flex-col sm:flex-row gap-2">
-					<select id="vip-country-select" class="flex-1 px-3 py-2 bg-white dark:bg-amoled-input border border-green-200 dark:border-green-800/50 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-green-500 text-gray-700 dark:text-zinc-300 cursor-pointer">
+					<select id="vip-country-select" class="flex-1 px-3 py-2 bg-white dark:bg-amoled-input border border-green-200 dark:border-green-800/50 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-green-500 text-gray-700 dark:text-zinc-300 cursor-pointer">
 						<option value="">در حال بررسی مخزن...</option>
 					</select>
-					<button type="button" onclick="loadVipProxy()" id="vip-fetch-btn" class="sm:w-auto w-full px-4 py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-md text-xs transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap" disabled>
+					<button type="button" onclick="loadVipProxy()" id="vip-fetch-btn" class="sm:w-auto w-full px-4 py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-lg text-xs transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer" disabled>
 						دریافت
 					</button>
+				</div>
 				</div>
 				<div class="mt-3 pt-2.5 border-t border-green-200/80 dark:border-green-800/40 text-center">
 					<span class="text-[10px] text-green-700/80 dark:text-green-400/80 font-medium leading-relaxed">
@@ -10591,10 +10796,11 @@ const HTML_TEMPLATES = {
 					</span>
 				</div>
 			</div>
-			<div class="relative py-1 flex items-center justify-center">
+			<div class="md:hidden relative py-1 flex items-center justify-center">
 				<span class="absolute w-full border-t border-gray-200 dark:border-amoled-border"></span>
 			</div>
-			<div class="p-4 bg-gray-50 dark:bg-amoled-input/50 border border-gray-200 dark:border-amoled-border rounded-md">
+			<div class="p-4 bg-gray-50 dark:bg-amoled-input/50 border border-gray-200 dark:border-amoled-border rounded-xl flex flex-col justify-between">
+				<div>
 				<h4 class="text-[13px] font-black text-gray-700 dark:text-zinc-300 mb-2 flex items-center gap-1.5">
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg>
 					پـروکـسـی های عمومی
@@ -10603,12 +10809,13 @@ const HTML_TEMPLATES = {
 					برگرفته از مخزن عمومی و آزاد پروژه Proxy Atlas (همراه با اسکن خودکار کیفیت و اتصال).
 				</p>
 				<div id="proxy-selection-form" class="flex flex-col gap-2">
-					<select id="proxy-country-select" class="w-full px-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-zinc-700 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-700 dark:text-zinc-300 cursor-pointer">
+					<select id="proxy-country-select" class="w-full px-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-zinc-700 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-700 dark:text-zinc-300 cursor-pointer">
 						<option value="">در حال آماده‌سازی...</option>
 					</select>
-					<button type="button" onclick="fetchAndLoadProxy()" id="proxy-fetch-btn" class="w-full py-2.5 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-500 dark:hover:bg-blue-900/40 dark:hover:text-blue-400 font-bold rounded-md text-xs transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+					<button type="button" onclick="fetchAndLoadProxy()" id="proxy-fetch-btn" class="w-full py-2.5 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-500 dark:hover:bg-blue-900/40 dark:hover:text-blue-400 font-bold rounded-lg text-xs transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer" disabled>
 						شروع اسکن و یافتن پـروکـسـی
 					</button>
+				</div>
 				</div>
 				<div class="mt-3 pt-2.5 border-t border-gray-200 dark:border-amoled-border flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs">
 					<a href="https://github.com/aradava/proxy-atlas" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold text-gray-700 dark:text-zinc-300 bg-gray-100 hover:bg-gray-200 dark:bg-amoled-input dark:hover:bg-zinc-800 border border-gray-200 dark:border-amoled-border transition shadow-sm cursor-pointer whitespace-nowrap">
@@ -10620,14 +10827,15 @@ const HTML_TEMPLATES = {
 					</span>
 				</div>
 			</div>
-			<div class="pt-1">
-				<button type="button" onclick="toggleProxySelectorModal(false)" class="w-full py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-md text-xs transition shadow-sm">انصراف و بستن</button>
+			</div>
+			<div class="pt-1 flex md:justify-end">
+				<button type="button" onclick="toggleProxySelectorModal(false)" class="w-full md:w-44 py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-xl text-xs transition shadow-sm cursor-pointer">انصراف و بستن</button>
 			</div>
 		</div>
 	</div>
 </div>
 <div id="donate-modal" class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-sm bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden transition-all transform duration-300 opacity-0 scale-95 ease-out flex flex-col max-h-[90vh]" id="donate-modal-card">
+	<div class="w-full max-w-sm md:max-w-2xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden transition-all transform duration-300 opacity-0 scale-95 ease-out flex flex-col max-h-[90vh]" id="donate-modal-card">
 		<div class="px-5 py-4 border-b border-gray-150 dark:border-amoled-border flex justify-between items-center bg-gray-50/70 dark:bg-amoled-bg/60 flex-shrink-0">
 			<div class="flex items-center gap-3">
 				<div class="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold shadow-sm">
@@ -10637,166 +10845,178 @@ const HTML_TEMPLATES = {
 					<h3 class="font-black text-gray-900 dark:text-zinc-100 text-sm tracking-tight">اهدای پـروکـسـی</h3>
 				</div>
 			</div>
-			<button type="button" onclick="toggleDonateModal(false)" class="p-2 rounded-lg bg-transparent border-2 border-red-500 text-red-600 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all duration-200 shadow-sm" title="بستن">
+			<button type="button" onclick="toggleDonateModal(false)" class="p-2 rounded-lg bg-transparent border-2 border-red-500 text-red-600 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all duration-200 shadow-sm cursor-pointer" title="بستن">
 				<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
-		<div class="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-			<div class="p-4 bg-gray-50/70 dark:bg-amoled-input/30 border border-gray-200/70 dark:border-amoled-border rounded-xl space-y-3">
-				<p class="text-[11px] text-gray-600 dark:text-zinc-400 leading-relaxed font-medium">
+		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+			<div class="md:col-span-5 p-4 bg-gray-50/70 dark:bg-amoled-input/30 border border-gray-200/70 dark:border-amoled-border rounded-xl h-full flex items-center">
+				<p class="text-[11px] sm:text-xs text-gray-600 dark:text-zinc-400 leading-relaxed font-medium">
 					اگر سرور دارید میتونید با دکمه <span class="text-blue-600 dark:text-blue-400 font-black">«ساخت پـروکـسـی شخصی»</span> یک پـروکـسـی بسازید و اهدا کنید به پروژه.
 				</p>
+			</div>
+			<div class="md:col-span-7 space-y-3">
 				<div>
-					<input type="text" id="donate-proxy-input" placeholder="user:pass@ip:port" dir="ltr" class="w-full px-3 py-2.5 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500/50 text-xs font-mono text-left font-semibold text-gray-800 dark:text-zinc-100 shadow-sm transition">
+					<input type="text" id="donate-proxy-input" placeholder="user:pass@ip:port" dir="ltr" class="w-full px-3 py-2.5 bg-white dark:bg-[#15181e] border border-gray-200 dark:border-amoled-border rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500/50 text-xs font-mono text-left font-semibold text-gray-800 dark:text-zinc-100 shadow-sm transition">
 				</div>
 				<div class="w-full text-center">
 					<span id="donate-result" class="inline-block text-[11px] font-bold transition-colors break-words leading-relaxed empty:hidden"></span>
 				</div>
-			</div>
-			<div class="pt-2 flex gap-3">
-				<button type="button" onclick="toggleDonateModal(false)" class="flex-1 py-2.5 bg-transparent border-2 border-red-600 text-red-600 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 font-bold rounded-xl text-xs sm:text-sm transition shadow-sm">لغو</button>
-				<button type="button" id="donate-submit-btn" onclick="testAndDonateProxy()" class="flex-1 py-2.5 bg-transparent border-2 border-green-600 text-green-600 dark:text-green-500 hover:bg-green-50 dark:hover:bg-green-900/20 font-black rounded-xl text-xs sm:text-sm transition shadow-lg">تست و اهدا</button>
+				<div class="flex gap-3">
+					<button type="button" onclick="toggleDonateModal(false)" class="flex-1 py-2.5 bg-transparent border-2 border-red-600 text-red-600 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 font-bold rounded-xl text-xs sm:text-sm transition shadow-sm cursor-pointer">لغو</button>
+					<button type="button" id="donate-submit-btn" onclick="testAndDonateProxy()" class="flex-1 py-2.5 bg-transparent border-2 border-green-600 text-green-600 dark:text-green-500 hover:bg-green-50 dark:hover:bg-green-900/20 font-black rounded-xl text-xs sm:text-sm transition shadow-lg cursor-pointer">تست و اهدا</button>
+				</div>
 			</div>
 		</div>
 	</div>
 </div>
 <div id="support-modal" class="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-red-500/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 text-red-500 mb-4 shadow-inner">
-			<svg class="w-8 h-8 animate-pulse" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
-			</svg>
+	<div class="w-full max-w-md md:max-w-2xl bg-white dark:bg-amoled-card border border-red-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row gap-5 md:items-center">
+		<div class="md:w-1/2 flex flex-col items-center md:items-start md:text-right">
+			<div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-red-100 dark:bg-red-900/30 text-red-500 mb-3 shadow-inner">
+				<svg class="w-7 h-7 animate-pulse" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
+				</svg>
+			</div>
+			<h3 class="font-black text-xl text-gray-900 dark:text-white mb-2">حمایت از زئــوس</h3>
+			<p class="text-xs sm:text-sm text-gray-600 dark:text-gray-400 leading-relaxed font-medium">
+				این پروژه متن باز و رایگان است. برای تضمین پایداری و ادامه مسیر توسعه، نیازمند همراهی و حمایت شما عزیزان هستم. هرگونه حمایت شما، انگیزه من را برای ارائه امکانات بهتر دوچندان می‌کند. ❤️
+			</p>
 		</div>
-		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-3">حمایت از زئــوس</h3>
-		<p class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium">
-			این پروژه متن باز و رایگان است. برای تضمین پایداری و ادامه مسیر توسعه، نیازمند همراهی و حمایت شما عزیزان هستم. هرگونه حمایت شما، انگیزه من را برای ارائه امکانات بهتر دوچندان می‌کند. ❤️
-		</p>
-		<div class="space-y-3">
-			<a href="https://donatonion.ir-netlify.workers.dev/" target="_blank" class="w-full py-3 bg-transparent border-2 border-orange-500 text-orange-600 hover:bg-orange-50 dark:border-orange-500/60 dark:text-orange-400 dark:hover:bg-orange-500/10 font-bold rounded-md text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
-				<svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16zm-.75-3.25h1.5v-1.5h-1.5v1.5zm0-3.5h1.5v-3h-1.5v3z"/></svg>
+		<div class="w-full md:w-1/2 flex flex-col gap-2.5 md:border-r border-gray-200 dark:border-amoled-border md:pr-5">
+			<a href="https://donatonion.ir-netlify.workers.dev/" target="_blank" class="w-full py-2.5 bg-transparent border-2 border-orange-500 text-orange-600 hover:bg-orange-50 dark:border-orange-500/60 dark:text-orange-400 dark:hover:bg-orange-500/10 font-bold rounded-xl text-xs sm:text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
+				<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16zm-.75-3.25h1.5v-1.5h-1.5v1.5zm0-3.5h1.5v-3h-1.5v3z"/></svg>
 				حمایت مالی (رمز ارز)
 			</a>
-			<a href="https://t.me/boost/PANEL_ZEUS" target="_blank" class="w-full py-3 bg-transparent border-2 border-blue-500 text-blue-600 hover:bg-blue-50 dark:border-blue-500/60 dark:text-blue-400 dark:hover:bg-blue-500/10 font-bold rounded-md text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
-				<svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
+			<a href="https://t.me/boost/PANEL_ZEUS" target="_blank" class="w-full py-2.5 bg-transparent border-2 border-blue-500 text-blue-600 hover:bg-blue-50 dark:border-blue-500/60 dark:text-blue-400 dark:hover:bg-blue-500/10 font-bold rounded-xl text-xs sm:text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
+				<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
 				کانال تلگرام
 			</a>
-			<a href="https://github.com/panel-zeus/Z-E-U-S" target="_blank" class="w-full py-3 bg-transparent border-2 border-gray-600 text-gray-700 hover:bg-gray-100 dark:border-gray-500 dark:text-gray-300 dark:hover:bg-zinc-800 font-bold rounded-md text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
-				<svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+			<a href="https://github.com/panel-zeus/Z-E-U-S" target="_blank" class="w-full py-2.5 bg-transparent border-2 border-gray-600 text-gray-700 hover:bg-gray-100 dark:border-gray-500 dark:text-gray-300 dark:hover:bg-zinc-800 font-bold rounded-xl text-xs sm:text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
+				<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
 				گیتهاب 
 			</a>
-		</div>
-			<button onclick="toggleSupportModal(false)" class="mt-4 w-full py-2.5 bg-transparent text-red-500 hover:text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20 font-bold rounded-md text-sm transition duration-300">
+			<button onclick="toggleSupportModal(false)" class="mt-1 w-full py-2 bg-transparent border-2 border-red-500/50 text-red-500 hover:text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20 font-bold rounded-xl text-xs sm:text-sm transition duration-300 cursor-pointer">
 				بستن
 			</button>
 		</div>
 		</div>
+		</div>
 	</div>
 	<div id="settings-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-		<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-xl overflow-hidden transition-all transform duration-300 opacity-0 scale-95 ease-out flex flex-col max-h-[90vh]">
-			<div class="px-6 py-4 border-b border-gray-150 dark:border-amoled-border flex justify-between items-center bg-gray-50 dark:bg-zinc-900/50">
+		<div class="w-full max-w-md md:max-w-3xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden transition-all transform duration-300 opacity-0 scale-95 ease-out flex flex-col max-h-[90vh]">
+			<div class="px-6 py-4 border-b border-gray-150 dark:border-amoled-border flex justify-between items-center bg-gray-50 dark:bg-zinc-900/50 flex-shrink-0">
 				<h3 class="font-bold text-gray-900 dark:text-zinc-100">تنظیمات پـنـل</h3>
-				<button onclick="toggleSettingsModal(false)" class="p-1.5 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm">
-					<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+				<button onclick="toggleSettingsModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
+					<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 				</button>
 			</div>
-			<div class="p-6 space-y-4 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-				<div class="pt-2">
-					<label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-zinc-300">نرخ رفرش خودکار پـنـل</label>
-					<div class="relative">
-						<select id="refresh-rate-select" onchange="changeRefreshRate(this.value)" class="w-full pl-8 pr-3 py-2.5 bg-white dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-700 dark:text-zinc-200 cursor-pointer appearance-none">
-							<option value="1000">۱ ثانیه</option>
-							<option value="2000">۲ ثانیه</option>
-							<option value="5000" selected>۵ ثانیه (پیش‌فرض)</option>
-							<option value="10000">۱۰ ثانیه</option>
-							<option value="30000">۳۰ ثانیه</option>
-							<option value="60000">۱ دقیقه</option>
-							<option value="300000">۵ دقیقه</option>
-							<option value="600000">۱۰ دقیقه</option>
-						</select>
-						<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500 dark:text-zinc-400">
-							<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-						</div>
-					</div>
-				</div>
-				<div class="pt-4 border-t-2 border-gray-300 dark:border-zinc-700 flex items-center justify-between">
-					<div class="flex items-center gap-2">
-						<span class="text-sm font-bold text-gray-800 dark:text-zinc-200 flex items-center gap-1.5">
-							<svg class="w-4 h-4 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
-							آپدیت خودکار پـنـل
-						</span>
-					</div>
-					<label class="relative inline-flex items-center cursor-pointer select-none">
-						<input type="checkbox" id="auto-update-toggle" onchange="handleAutoUpdateToggle(this)" class="sr-only peer">
-						<div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-zinc-700 peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
-					</label>
-				</div>
-				<div class="pt-4 border-t-2 border-gray-300 dark:border-zinc-700 flex items-center justify-between">
-					<div class="flex items-center gap-2">
-						<span class="text-sm font-bold text-gray-800 dark:text-zinc-200 flex items-center gap-1.5">
-							<svg class="w-4 h-4 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
-							پس زمینه متحرک و افکت موس
-						</span>
-					</div>
-					<label class="relative inline-flex items-center cursor-pointer select-none">
-						<input type="checkbox" id="gfx-toggle" onchange="toggleGfx(this.checked)" class="sr-only peer">
-						<div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-zinc-700 peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-indigo-500"></div>
-					</label>
-				</div>
-				<div class="pt-4 border-t-2 border-gray-300 dark:border-zinc-700">
-					<button type="button" onclick="openPlacementModal()" class="w-full py-2.5 bg-transparent border-2 border-cyan-500 text-cyan-600 hover:bg-cyan-50 dark:border-cyan-500/80 dark:text-cyan-400 dark:hover:bg-cyan-900/20 font-bold rounded-md text-sm transition-all shadow-sm flex items-center justify-center gap-2">
-						تغییر ریجن پنل 🌐
-					</button>
-				</div>
-				<div class="pt-4 border-t-2 border-gray-300 dark:border-zinc-700">
-					<h4 class="text-sm font-bold mb-3 text-gray-800 dark:text-zinc-200">🔒 تغییر رمز عبور مدیریت</h4>
-					<div class="space-y-3">
+			<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar space-y-4">
+				<div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+					<div class="space-y-4 md:pl-2">
 						<div>
-							<label class="block text-[11px] text-gray-500 dark:text-gray-400 font-medium mb-1">رمز عبور فعلی</label>
-							<input type="password" id="change-pwd-current" class="w-full px-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-mono text-center">
+							<label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-zinc-300">نرخ رفرش خودکار پـنـل</label>
+							<div class="relative">
+								<select id="refresh-rate-select" onchange="changeRefreshRate(this.value)" class="w-full pl-8 pr-3 py-2.5 bg-white dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-700 dark:text-zinc-200 cursor-pointer appearance-none">
+									<option value="1000">۱ ثانیه</option>
+									<option value="2000">۲ ثانیه</option>
+									<option value="5000" selected>۵ ثانیه (پیش‌فرض)</option>
+									<option value="10000">۱۰ ثانیه</option>
+									<option value="30000">۳۰ ثانیه</option>
+									<option value="60000">۱ دقیقه</option>
+									<option value="300000">۵ دقیقه</option>
+									<option value="600000">۱۰ دقیقه</option>
+								</select>
+								<div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500 dark:text-zinc-400">
+									<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+								</div>
+							</div>
 						</div>
+						<div class="pt-3.5 border-t border-gray-200 dark:border-zinc-700/80 flex items-center justify-between">
+							<div class="flex items-center gap-2">
+								<span class="text-sm font-bold text-gray-800 dark:text-zinc-200 flex items-center gap-1.5">
+									<svg class="w-4 h-4 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+									آپدیت خودکار پـنـل
+								</span>
+							</div>
+							<label class="relative inline-flex items-center cursor-pointer select-none">
+								<input type="checkbox" id="auto-update-toggle" onchange="handleAutoUpdateToggle(this)" class="sr-only peer">
+								<div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-zinc-700 peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
+							</label>
+						</div>
+						<div class="pt-3.5 border-t border-gray-200 dark:border-zinc-700/80 flex items-center justify-between">
+							<div class="flex items-center gap-2">
+								<span class="text-sm font-bold text-gray-800 dark:text-zinc-200 flex items-center gap-1.5">
+									<svg class="w-4 h-4 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
+									پس زمینه متحرک و افکت موس
+								</span>
+							</div>
+							<label class="relative inline-flex items-center cursor-pointer select-none">
+								<input type="checkbox" id="gfx-toggle" onchange="toggleGfx(this.checked)" class="sr-only peer">
+								<div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-zinc-700 peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-indigo-500"></div>
+							</label>
+						</div>
+						<div class="pt-3.5 border-t border-gray-200 dark:border-zinc-700/80">
+							<button type="button" onclick="openPlacementModal()" class="w-full py-2.5 bg-transparent border-2 border-cyan-500 text-cyan-600 hover:bg-cyan-50 dark:border-cyan-500/80 dark:text-cyan-400 dark:hover:bg-cyan-900/20 font-bold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer">
+								تغییر ریجن پنل 🌐
+							</button>
+						</div>
+					</div>
+					<div class="space-y-4 md:border-r md:border-gray-200 md:dark:border-zinc-700/80 md:pr-5 pt-4 md:pt-0 border-t-2 md:border-t-0 border-gray-300 dark:border-zinc-700">
 						<div>
-							<label class="block text-[11px] text-gray-500 dark:text-gray-400 font-medium mb-1">رمز عبور جدید</label>
-							<input type="password" id="change-pwd-new" class="w-full px-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-mono text-center">
+							<h4 class="text-sm font-bold mb-3 text-gray-800 dark:text-zinc-200">🔒 تغییر رمز عبور مدیریت</h4>
+							<div class="space-y-2.5">
+								<div>
+									<label class="block text-[11px] text-gray-500 dark:text-gray-400 font-medium mb-1">رمز عبور فعلی</label>
+									<input type="password" id="change-pwd-current" class="w-full px-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-mono text-center">
+								</div>
+								<div>
+									<label class="block text-[11px] text-gray-500 dark:text-gray-400 font-medium mb-1">رمز عبور جدید</label>
+									<input type="password" id="change-pwd-new" class="w-full px-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-mono text-center">
+								</div>
+								<button type="button" onclick="changeAdminPassword()" id="change-pwd-btn" class="w-full py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-semibold rounded-xl text-xs transition-all shadow-sm cursor-pointer">تغییر رمز عبور</button>
+							</div>
 						</div>
-						<button type="button" onclick="changeAdminPassword()" id="change-pwd-btn" class="w-full py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-semibold rounded-md text-xs transition-all shadow-sm">تغییر رمز عبور</button>
+						<div class="pt-3.5 border-t border-gray-200 dark:border-zinc-700/80">
+							<h4 class="text-sm font-bold mb-3 text-gray-800 dark:text-zinc-200">💾 پشتیبان‌گیری و بازیابی کاربران</h4>
+							<div class="grid grid-cols-2 gap-2.5">
+								<button type="button" onclick="exportUsersBackup()" class="py-2.5 bg-transparent border-2 border-green-500 text-green-600 hover:bg-green-50 dark:text-green-400 dark:border-green-500/60 dark:hover:bg-green-500/10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer">
+									<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg> پشتیبان گیری
+								</button>
+								<button type="button" onclick="triggerImportBackup()" class="py-2.5 bg-transparent border-2 border-blue-500 text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:border-blue-500/60 dark:hover:bg-blue-500/10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer">
+									<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg> بازیابی
+								</button>
+							</div>
+							<input type="file" id="backup-file-input" onchange="importUsersBackup(event)" accept=".json" class="hidden">
+						</div>
 					</div>
 				</div>
-				<div class="pt-4 border-t-2 border-gray-300 dark:border-zinc-700">
-					<h4 class="text-sm font-bold mb-3 text-gray-800 dark:text-zinc-200">💾 پشتیبان‌گیری و بازیابی کاربران</h4>
-					<div class="grid grid-cols-2 gap-2.5">
-						<button type="button" onclick="exportUsersBackup()" class="py-2.5 bg-transparent border-2 border-green-500 text-green-600 hover:bg-green-50 dark:text-green-400 dark:border-green-500/60 dark:hover:bg-green-500/10 rounded-md text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm">
-							<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg> پشتیبان گیری
-						</button>
-						<button type="button" onclick="triggerImportBackup()" class="py-2.5 bg-transparent border-2 border-blue-500 text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:border-blue-500/60 dark:hover:bg-blue-500/10 rounded-md text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm">
-							<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg> بازیابی
-						</button>
-					</div>
-					<input type="file" id="backup-file-input" onchange="importUsersBackup(event)" accept=".json" class="hidden">
-				</div>
-				<div class="pt-4 flex gap-3">
-					<button type="button" onclick="toggleSettingsModal(false)" class="flex-1 py-2 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-md text-sm transition shadow-sm">انصراف</button>
-					<button type="button" onclick="saveSettings()" id="save-settings-btn" class="flex-1 py-2 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-medium rounded-md text-sm transition">ذخیره تنظیمات</button>
+				<div class="pt-3 border-t border-gray-200 dark:border-amoled-border flex gap-3 justify-center">
+					<button type="button" onclick="toggleSettingsModal(false)" class="flex-1 md:flex-initial md:w-40 py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-xl text-sm transition shadow-sm cursor-pointer">انصراف</button>
+					<button type="button" onclick="saveSettings()" id="save-settings-btn" class="flex-1 md:flex-initial md:w-48 py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-xl text-sm transition cursor-pointer">ذخیره تنظیمات</button>
 				</div>
 			</div>
 		</div>
 	</div>
 <div id="update-modal" class="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-500 mb-4 shadow-inner">
-			<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+	<div class="w-full max-w-md md:max-w-2xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row gap-5 md:items-center">
+		<div class="md:w-1/2 flex flex-col items-center md:items-start md:text-right">
+			<div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-100 dark:bg-blue-900/30 text-blue-500 mb-3 shadow-inner">
+				<svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+			</div>
+			<h3 class="font-black text-xl text-gray-900 dark:text-white mb-2">بروزرسانی پـنـل</h3>
+			<p id="update-modal-text" class="text-xs sm:text-sm text-gray-600 dark:text-gray-400 leading-relaxed font-medium">
+				نسخه جدید در دسترس است. اگر آپدیت خودکار جواب نداد، حتماً از طریق لینک زیر آپدیت دستی را انجام دهید.
+			</p>
 		</div>
-		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-2">بروزرسانی پـنـل</h3>
-		<p id="update-modal-text" class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium">
-			نسخه جدید در دسترس است. اگر آپدیت خودکار جواب نداد، حتماً از طریق لینک زیر آپدیت دستی را انجام دهید.
-		</p>
-		<div class="space-y-3">
-			<button onclick="applyUpdate()" class="w-full py-3.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-black rounded-md text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
+		<div class="w-full md:w-1/2 flex flex-col gap-3 md:border-r border-gray-200 dark:border-amoled-border md:pr-5">
+			<button onclick="applyUpdate()" class="w-full py-3 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-black rounded-xl text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2 cursor-pointer">
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
 				آپدیت خودکار (توصیه شده)
 			</button>
-			<div class="relative py-2">
+			<div class="relative py-1">
 				<div class="absolute inset-0 flex items-center">
 					<div class="w-full border-t border-gray-200 dark:border-amoled-border"></div>
 				</div>
@@ -10804,63 +11024,72 @@ const HTML_TEMPLATES = {
 					<span class="bg-white dark:bg-amoled-card px-2 text-gray-400">یا</span>
 				</div>
 			</div>
-			<a href="https://t.me/ZEUS_PANEL_BOT" target="_blank" class="w-full py-3.5 bg-orange-50 dark:bg-orange-950/30 hover:bg-orange-100 dark:hover:bg-orange-900/50 text-orange-600 dark:text-orange-500 border border-orange-300 dark:border-orange-500 font-bold rounded-md text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
+			<a href="https://t.me/ZEUS_PANEL_BOT" target="_blank" class="w-full py-3 bg-orange-50 dark:bg-orange-950/30 hover:bg-orange-100 dark:hover:bg-orange-900/50 text-orange-600 dark:text-orange-500 border border-orange-300 dark:border-orange-500 font-bold rounded-xl text-sm transition duration-300 shadow-sm flex items-center justify-center gap-2">
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path>
 				</svg>
 				آپدیت از طریق ربات
 			</a>
+			<button onclick="toggleUpdateModal(false)" class="w-full py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-xl text-sm transition duration-300 shadow-sm flex items-center justify-center cursor-pointer">
+				انصراف
+			</button>
 		</div>
-		<button onclick="toggleUpdateModal(false)" class="mt-5 w-full py-3.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-md text-sm transition duration-300 shadow-sm flex items-center justify-center">
-			انصراف
-		</button>
 		</div>
 	</div>
 </div>
 	<div id="token-modal" class="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/70 opacity-0 pointer-events-none transition-opacity duration-200 ease-out overscroll-contain">
-		<div id="token-modal-card" class="w-full max-w-md bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200">
-			<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-			<div class="flex justify-between items-center mb-6">
+		<div id="token-modal-card" class="w-full max-w-md md:max-w-2xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200">
+			<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
+			<div class="flex justify-between items-center mb-5 pb-3 border-b border-gray-200 dark:border-amoled-border">
 				<div class="flex items-center gap-2">
 					<div class="w-2.5 h-2.5 rounded-full bg-orange-500"></div>
-					<h3 class="text-lg font-bold text-gray-900 dark:text-white">تنظیم توکن کلودفلر</h3>
+					<h3 class="text-base sm:text-lg font-bold text-gray-900 dark:text-white">تنظیم توکن کلودفلر</h3>
 				</div>
-				<button onclick="toggleTokenModal(false)" class="p-1.5 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm">
-					<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+				<button onclick="toggleTokenModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
+					<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 				</button>
 			</div>
-			<div class="mb-5 p-3 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800/50 rounded-md text-xs leading-relaxed text-orange-800 dark:text-orange-300 font-medium">
-				توکن کلودفلر شما در این پـنـل ذخیره نشده است. برای فعال‌سازی آپدیت خودکار از داخل پـنـل، لطفاً توکن خود را دریافت کرده و در کادر زیر وارد کنید.
-			</div>
-			<a href="https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_kv_storage%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_subdomain%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Zeus-Deployer-Token" target="_blank" class="flex items-center justify-center gap-2 w-full py-3 bg-[#d94800] hover:bg-[#e35802] text-white font-bold rounded-md text-sm transition duration-300 mb-4 shadow-md shadow-orange-500/20">
-				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
-				دریافت توکن کلودفلر
-			</a>
-			<div class="space-y-4">
-				<input type="password" id="update-token-input" placeholder="توکن را اینجا وارد کنید" class="w-full px-4 py-3 bg-gray-50 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-md focus:outline-none focus:ring-2 focus:ring-orange-500 text-sm font-mono text-center text-gray-900 dark:text-zinc-100 transition" dir="auto">
-				<button id="submit-token-btn" onclick="submitTokenForUpdate()" class="w-full py-3 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-md text-sm transition duration-300 shadow-lg">
-					ثبت و آپدیت پـنـل
-				</button>
+			<div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+				<div class="space-y-3">
+					<div class="p-3 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800/50 rounded-xl text-xs leading-relaxed text-orange-800 dark:text-orange-300 font-medium">
+						توکن کلودفلر شما در این پـنـل ذخیره نشده است. برای فعال‌سازی آپدیت خودکار از داخل پـنـل، لطفاً توکن خود را دریافت کرده و در کادر زیر وارد کنید.
+					</div>
+					<a href="https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_kv_storage%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_subdomain%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Zeus-Deployer-Token" target="_blank" class="flex items-center justify-center gap-2 w-full py-3 bg-[#d94800] hover:bg-[#e35802] text-white font-bold rounded-xl text-sm transition duration-300 shadow-md shadow-orange-500/20">
+						<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+						دریافت توکن کلودفلر
+					</a>
+				</div>
+				<div class="space-y-3 md:border-r border-gray-200 dark:border-amoled-border md:pr-4">
+					<input type="password" id="update-token-input" placeholder="توکن را اینجا وارد کنید" class="w-full px-4 py-3 bg-gray-50 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500 text-sm font-mono text-center text-gray-900 dark:text-zinc-100 transition" dir="auto">
+					<button id="submit-token-btn" onclick="submitTokenForUpdate()" class="w-full py-3 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-xl text-sm transition duration-300 shadow-lg cursor-pointer">
+						ثبت و آپدیت پـنـل
+					</button>
+				</div>
 			</div>
 			</div>
 		</div>
 	</div>
 <div id="qr-modal" class="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 opacity-0 pointer-events-none transition-opacity duration-200 ease-out overscroll-contain">
-	<div id="qr-modal-card" class="w-full max-w-sm bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200 text-center">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="flex justify-between items-center mb-4">
-			<h3 class="text-lg font-bold text-gray-900 dark:text-white">QR Code</h3>
-			<button onclick="toggleQrModal(false)" class="p-1.5 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm">
-				<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+	<div id="qr-modal-card" class="w-full max-w-sm md:max-w-xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200 text-center">
+		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
+		<div class="flex justify-between items-center mb-4 pb-3 border-b border-gray-200 dark:border-amoled-border">
+			<h3 class="text-base sm:text-lg font-bold text-gray-900 dark:text-white">QR Code</h3>
+			<button onclick="toggleQrModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
+				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
-		<div class="flex justify-center bg-gray-100 dark:bg-amoled-bg p-4 rounded-md mb-4 border border-gray-200 dark:border-amoled-border">
-			<div id="qrcode-container"></div>
+		<div class="flex flex-col md:flex-row items-center gap-5">
+			<div class="flex justify-center bg-gray-100 dark:bg-amoled-bg p-4 rounded-xl border border-gray-200 dark:border-amoled-border flex-shrink-0">
+				<div id="qrcode-container"></div>
+			</div>
+			<div class="flex-1 w-full flex flex-col gap-3 md:text-right">
+				<p class="hidden md:block text-xs text-gray-600 dark:text-slate-400 leading-relaxed font-medium">برای وارد کردن سریع اشتراک در کلاینت موبایل یا ویندوز، بارکد را اسکن کنید یا تصویر آن را ذخیره نمایید.</p>
+				<button onclick="downloadQrCode()" class="w-full py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-xl text-sm transition duration-200 shadow-sm flex items-center justify-center gap-2 cursor-pointer">
+					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+					دانلود تصویر QR
+				</button>
+			</div>
 		</div>
-		<button onclick="downloadQrCode()" class="w-full py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-md text-sm transition duration-200 shadow-sm flex items-center justify-center gap-2">
-			<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-			دانلود تصویر QR
-		</button>
 		</div>
 	</div>
 </div>
@@ -10891,16 +11120,18 @@ const HTML_TEMPLATES = {
 		</div>
 	</div>
 	<div id="update-success-modal" class="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-		<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-green-600/50 rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
-			<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-			<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 text-green-600 mb-4 shadow-inner">
-				<svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path></svg>
+		<div class="w-full max-w-md md:max-w-xl bg-white dark:bg-amoled-card border border-green-600/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transition-all transform duration-300 opacity-0 scale-95 ease-out">
+			<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row items-center md:text-right gap-4 md:gap-5">
+			<div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-green-100 dark:bg-green-900/30 text-green-600 mb-1 md:mb-0 shadow-inner flex-shrink-0">
+				<svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path></svg>
 			</div>
-			<h3 class="font-black text-xl text-gray-900 dark:text-white mb-2">آپدیت موفقیت‌آمیز</h3>
-			<p class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium">
-				آپدیت با موفقیت انجام شد. صفحه تا ۱۰ ثانیه دیگر به‌طور خودکار رفرش می‌شود تا تغییرات اعمال گردند.
-			</p>
-			<button onclick="sessionStorage.setItem('zeus_last_update', Date.now()); window.location.href = window.location.pathname + '?t=' + Date.now()" class="w-full py-3.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-black rounded-md text-sm transition duration-300 shadow-lg">
+			<div class="flex-1 min-w-0">
+				<h3 class="font-black text-xl text-gray-900 dark:text-white mb-1.5">آپدیت موفقیت‌آمیز</h3>
+				<p class="text-xs sm:text-sm text-gray-600 dark:text-gray-400 leading-relaxed font-medium">
+					آپدیت با موفقیت انجام شد. صفحه تا ۱۰ ثانیه دیگر به‌طور خودکار رفرش می‌شود تا تغییرات اعمال گردند.
+				</p>
+			</div>
+			<button onclick="sessionStorage.setItem('zeus_last_update', Date.now()); window.location.href = window.location.pathname + '?t=' + Date.now()" class="w-full md:w-40 flex-shrink-0 py-3 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-black rounded-xl text-sm transition duration-300 shadow-lg cursor-pointer">
 				رفرش فوری صفحه
 			</button>
 			</div>
@@ -10908,29 +11139,32 @@ const HTML_TEMPLATES = {
 	</div>
 ${COMMON_TOAST_HTML}
 <div id="custom-confirm-modal" class="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div id="custom-confirm-card" class="w-full max-w-sm bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transform transition-all scale-95 opacity-0 duration-300">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<h3 class="font-black text-xl text-gray-900 dark:text-white mb-3">تأیید عملیات</h3>
-		<p id="custom-confirm-message" class="text-sm text-gray-600 dark:text-gray-400 mb-6 leading-relaxed font-medium"></p>
-		<div class="flex gap-3">
-			<button type="button" id="custom-confirm-cancel" class="flex-1 py-3 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-md text-sm transition duration-200 shadow-sm cursor-pointer touch-manipulation select-none">انصراف</button>
-			<button type="button" id="custom-confirm-ok" class="flex-1 py-3 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-md text-sm transition duration-200 shadow-lg cursor-pointer touch-manipulation select-none">تأیید</button>
+	<div id="custom-confirm-card" class="w-full max-w-sm md:max-w-lg bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-center transform transition-all scale-95 opacity-0 duration-300">
+		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row items-center md:text-right gap-4">
+		<div class="flex-1 min-w-0">
+			<h3 class="font-black text-lg sm:text-xl text-gray-900 dark:text-white mb-2">تأیید عملیات</h3>
+			<p id="custom-confirm-message" class="text-xs sm:text-sm text-gray-600 dark:text-gray-400 leading-relaxed font-medium"></p>
+		</div>
+		<div class="flex md:flex-col gap-2.5 w-full md:w-36 flex-shrink-0">
+			<button type="button" id="custom-confirm-ok" class="flex-1 md:order-1 order-2 py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-xl text-sm transition duration-200 shadow-lg cursor-pointer touch-manipulation select-none">تأیید</button>
+			<button type="button" id="custom-confirm-cancel" class="flex-1 md:order-2 order-1 py-2.5 bg-transparent border-2 border-red-700 text-red-700 hover:bg-red-900/20 hover:text-red-800 dark:border-red-700 dark:text-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-400 font-bold rounded-xl text-sm transition duration-200 shadow-sm cursor-pointer touch-manipulation select-none">انصراف</button>
 		</div>
 		</div>
 	</div>
 </div>
 <div id="loop-warning-modal" class="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div id="loop-warning-card" class="w-full max-w-sm bg-white dark:bg-amoled-card border-2 border-red-600/80 dark:border-red-500/80 rounded-xl shadow-[0_0_30px_rgba(220,38,38,0.3)] overflow-hidden flex flex-col max-h-[90vh] text-center transform transition-all scale-95 opacity-0 duration-300">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col items-center">
-		<div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-500 mb-4 shadow-inner animate-violent-shake">
+	<div id="loop-warning-card" class="w-full max-w-sm md:max-w-2xl bg-white dark:bg-amoled-card border-2 border-red-600/80 dark:border-red-500/80 rounded-2xl shadow-[0_0_30px_rgba(220,38,38,0.3)] overflow-hidden flex flex-col max-h-[90vh] text-center transform transition-all scale-95 opacity-0 duration-300">
+		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar flex flex-col md:flex-row items-center md:text-right gap-4 md:gap-5">
+		<div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-500 mb-1 md:mb-0 shadow-inner animate-violent-shake flex-shrink-0">
 			<svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
 		</div>
-		<h3 class="font-black text-xl text-red-600 dark:text-red-500 mb-3">اخطار اتصال مستقیم!</h3>
-		<p class="text-[13px] text-gray-700 dark:text-gray-300 mb-6 leading-relaxed font-bold">
-			شما با کانفیگ مستقیم (🌐) وارد پنل شده‌اید! در این حالت قابلیت‌های پنل کار نمی‌کنند.<br><br>
-			لطفاً فیلترشکن خود را <span class="text-red-600 dark:text-red-400">خاموش کنید</span> یا از کانفیگ‌های دارای پرچم (غیر از 🌐) استفاده نمایید.
-		</p>
-		<button onclick="window.location.reload();" class="w-full py-3.5 bg-red-600 hover:bg-red-700 text-white font-black rounded-lg text-sm transition duration-300 shadow-lg hover:shadow-red-500/50 flex items-center justify-center gap-2">
+		<div class="flex-1 min-w-0">
+			<h3 class="font-black text-xl text-red-600 dark:text-red-500 mb-2">اخطار اتصال مستقیم!</h3>
+			<p class="text-[13px] text-gray-700 dark:text-gray-300 leading-relaxed font-bold">
+				شما با کانفیگ مستقیم (🌐) وارد پنل شده‌اید! در این حالت قابلیت‌های پنل کار نمی‌کنند. لطفاً فیلترشکن خود را <span class="text-red-600 dark:text-red-400">خاموش کنید</span> یا از کانفیگ‌های دارای پرچم (غیر از 🌐) استفاده نمایید.
+			</p>
+		</div>
+		<button onclick="window.location.reload();" class="w-full md:w-36 flex-shrink-0 py-3 bg-red-600 hover:bg-red-700 text-white font-black rounded-xl text-sm transition duration-300 shadow-lg hover:shadow-red-500/50 flex items-center justify-center gap-2 cursor-pointer">
 			<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
 				<path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
 			</svg>
@@ -10981,6 +11215,7 @@ ${COMMON_TOAST_HTML}
 			<div id="tg-create-normal-tip" class="p-3 bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/40 rounded-xl text-xs text-sky-900 dark:text-sky-300 leading-relaxed">
 				با این قابلیت می توانید پروکسی تلگرام بسازید.
 			</div>
+			<div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
 			<div>
 				<label class="block text-xs font-bold text-gray-700 dark:text-zinc-300 mb-1.5">نام پروکسی</label>
 				<input type="text" id="tg-input-name" placeholder="مثال: Zeus-Telegram-Proxy" class="w-full px-3 py-2 bg-gray-50 dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-xl text-xs text-gray-900 dark:text-white focus:outline-none focus:border-sky-500 transition-colors" dir="ltr">
@@ -10991,6 +11226,7 @@ ${COMMON_TOAST_HTML}
 					<button type="button" onclick="generateRandomTgSecret()" class="text-[10px] text-sky-500 hover:text-sky-600 font-bold cursor-pointer">تولید سکرت تصادفی</button>
 				</div>
 				<input type="text" id="tg-input-secret" readonly placeholder="سکرت ۳۲ کاراکتری هگز" class="w-full px-3 py-2 bg-gray-100 dark:bg-amoled-input/60 border border-gray-300 dark:border-amoled-border rounded-xl text-xs font-mono text-gray-900 dark:text-white focus:outline-none cursor-default select-all transition-colors" dir="ltr">
+			</div>
 			</div>
 			<div class="p-3 bg-gray-50 dark:bg-amoled-input/50 border border-gray-200 dark:border-amoled-border rounded-xl space-y-2">
 				<div class="flex items-center justify-between text-xs">
@@ -11130,7 +11366,7 @@ ${COMMON_TOAST_HTML}
 	</div>
 </div>
 <div id="rocket-modal" class="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-md bg-white dark:bg-amoled-card border border-orange-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200">
+	<div class="w-full max-w-md md:max-w-3xl bg-white dark:bg-amoled-card border border-orange-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200">
 		<div class="flex justify-between items-center px-5 pt-5 pb-3 border-b border-gray-200 dark:border-amoled-border flex-shrink-0">
 			<div class="flex items-center gap-2">
 				<div class="w-8 h-8 rounded-lg bg-orange-500/10 border border-orange-500/20 text-orange-600 dark:text-orange-400 flex items-center justify-center shadow-sm">
@@ -11143,7 +11379,7 @@ ${COMMON_TOAST_HTML}
 				</div>
 				<h3 class="text-sm font-black text-gray-900 dark:text-white">کانفیگ تک لوکیشن</h3>
 			</div>
-			<button onclick="toggleRocketModal(false)" class="p-1.5 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer" title="بستن">
+			<button onclick="toggleRocketModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer" title="بستن">
 				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
@@ -11152,7 +11388,7 @@ ${COMMON_TOAST_HTML}
 		<div class="space-y-4">
 			<div>
 				<input type="hidden" id="rocket-selected-country" value="">
-				<div id="rocket-country-grid" class="grid grid-cols-5 sm:grid-cols-8 gap-1.5 p-1">
+				<div id="rocket-country-grid" class="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-1.5 p-1">
 					<div class="col-span-full text-center text-xs font-bold text-gray-500 py-4">در حال بارگذاری کشورها...</div>
 				</div>
 			</div>
@@ -11184,13 +11420,13 @@ ${COMMON_TOAST_HTML}
 					</div>
 				</div>
 			</div>
-			<button id="rocket-submit-btn" onclick="executeRocketCreate()" class="w-full py-2.5 bg-transparent border-2 border-orange-600 text-orange-700 hover:bg-orange-900/20 hover:text-orange-800 dark:border-orange-500 dark:text-orange-500 dark:hover:bg-orange-900/40 dark:hover:text-orange-400 font-black rounded-xl text-xs sm:text-sm transition shadow-lg">شروع اسکن و ساخت</button>
+			<button id="rocket-submit-btn" onclick="executeRocketCreate()" class="w-full py-2.5 bg-transparent border-2 border-orange-600 text-orange-700 hover:bg-orange-900/20 hover:text-orange-800 dark:border-orange-500 dark:text-orange-500 dark:hover:bg-orange-900/40 dark:hover:text-orange-400 font-black rounded-xl text-xs sm:text-sm transition shadow-lg cursor-pointer">شروع اسکن و ساخت</button>
 		</div>
 		</div>
 	</div>
 </div>
 <div id="placement-modal" class="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 opacity-0 pointer-events-none transition-all duration-300 ease-out overscroll-contain">
-	<div class="w-full max-w-2xl bg-white dark:bg-amoled-card border border-cyan-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200">
+	<div class="w-full max-w-2xl md:max-w-3xl bg-white dark:bg-amoled-card border border-cyan-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200">
 		<div class="flex justify-between items-center px-5 py-3 border-b border-gray-200 dark:border-amoled-border flex-shrink-0">
 			<div class="flex items-center gap-2">
 				<div class="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shadow-sm">
@@ -11949,19 +12185,30 @@ ${COMMON_TOAST_HTML}
 		window.setNonTlsPortsState = function(disabled) {
 			const wsCb = document.getElementById('input-transport-ws');
 			const wsOff = wsCb ? !wsCb.checked : false;
+			const xhttpCb = document.getElementById('input-transport-xhttp');
+			const grpcCb = document.getElementById('input-transport-grpc');
+			const isXhttpSupported = typeof window.isZeusXhttpSupportedHost === 'function' ? window.isZeusXhttpSupportedHost() : true;
+			const isCustomDomain = typeof window.isZeusCustomDomainHost === 'function' ? window.isZeusCustomDomainHost() : true;
+			const http443Locked = Boolean((xhttpCb && xhttpCb.checked && isXhttpSupported) || (grpcCb && grpcCb.checked && isCustomDomain));
 			document.querySelectorAll('input[name="ports"]').forEach(cb => {
+				const lbl = typeof cb.closest === 'function' ? cb.closest('label') : null;
 				if (wsOff) {
 					cb.checked = (cb.value === '443');
 					cb.disabled = true;
+				} else if (cb.value === '443' && http443Locked) {
+					cb.checked = true;
+					cb.disabled = true;
+					if (lbl) { lbl.classList.add('opacity-75', 'cursor-not-allowed'); lbl.title = 'بستر XHTTP / gRPC همیشه روی پورت ۴۴۳ فعال است'; }
 				} else if (nonTlsPorts.includes(cb.value)) {
 					cb.disabled = disabled;
-					const lbl = cb.closest('label');
 					if (lbl) {
 						if (disabled) lbl.classList.add('opacity-40', 'cursor-not-allowed');
-						else lbl.classList.remove('opacity-40', 'cursor-not-allowed');
+						else lbl.classList.remove('opacity-40', 'opacity-75', 'cursor-not-allowed');
+						lbl.title = '';
 					}
 				} else {
 					cb.disabled = false;
+					if (lbl) { lbl.classList.remove('opacity-40', 'opacity-75', 'cursor-not-allowed'); lbl.title = ''; }
 				}
 			});
 		};
@@ -14539,26 +14786,30 @@ async function executeRocketCreate() {
 										'<div class="col-span-1 flex flex-col gap-0.5 [&>div]:!max-w-full [&>div]:!gap-1"><span class="text-[9.5px] font-black text-blue-600 dark:text-blue-400 text-center leading-tight select-none">حجم</span>' + volumeHtml + '</div>' +
 										'<div class="col-span-1 flex flex-col gap-0.5 [&>div]:!max-w-full [&>div]:!gap-1"><span class="text-[9.5px] font-black text-fuchsia-600 dark:text-fuchsia-400 text-center leading-tight select-none">زمان</span>' + expiryHtml + '</div>' +
 										'<div class="col-span-1 flex flex-col gap-0.5 [&>div]:!max-w-full [&>div]:!gap-1"><span class="text-[9.5px] font-black text-orange-600 dark:text-orange-400 text-center leading-tight select-none">ریکوئست</span>' + reqHtml + '</div>' +
-										'<div class="col-span-1 flex flex-col gap-0.5 [&>div]:!max-w-full [&>div]:!gap-1"><span class="text-[9.5px] font-black text-green-600 dark:text-green-400 text-center leading-tight select-none">متصل</span>' + onlineHtml + '</div>' +
+										'<div class="col-span-1 flex flex-col gap-0.5 [&>div]:!max-w-full [&>div]:!gap-1"><span class="text-[9.5px] font-black text-green-600 dark:text-green-400 text-center leading-tight select-none">متصل</span>' + onlineHtml + '<div class="flex justify-center mt-0.5"><button type="button" onclick="openOnlineCounterWarning();" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-red-500/15 dark:bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/45 dark:border-red-500/55 rounded-md text-[8.5px] font-black leading-none active:scale-95 transition-colors shadow-sm zeus-important-blink-red cursor-pointer whitespace-nowrap flex-shrink-0" title="هشدار مهم"><svg class="w-2.5 h-2.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-5a5 5 0 0110 0v5"></path><path d="M5 18h14a1 1 0 011 1v1a1 1 0 01-1 1H5a1 1 0 01-1-1v-1a1 1 0 011-1z"></path><path d="M12 2v3"></path><path d="M4.93 5.93l2.12 2.12"></path><path d="M19.07 5.93l-2.12 2.12"></path></svg><span>مهم</span></button></div></div>' +
 									'</div>' +
 									'<div class="flex flex-col gap-1.5 p-2 bg-gray-50/50 dark:bg-amoled-input/30 rounded-lg border border-gray-100 dark:border-amoled-border">' +
 										'<div class="flex items-center justify-between w-full">' +
-											'<div class="flex items-center gap-1 flex-1 min-w-0">' +
-												'<span class="text-[9.5px] font-bold text-gray-500 dark:text-zinc-400 whitespace-nowrap shrink-0">پروتکل:</span>' +
-												'<div class="flex items-center gap-1 flex-wrap">' +
-													(enableVless ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8.5px] font-semibold rounded-md border border-blue-200 dark:border-blue-800 bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400 leading-none whitespace-nowrap" dir="ltr">VLESS</span>' : '') +
-													(enableTrojan ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8.5px] font-semibold rounded-md border border-purple-200 dark:border-purple-800 bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400 leading-none whitespace-nowrap" dir="ltr">Trojan</span>' : '') +
-													(enableSS ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8.5px] font-semibold rounded-md border border-yellow-200 dark:border-yellow-800 bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400 leading-none whitespace-nowrap" dir="ltr">SS</span>' : '') +
-													(enableWs ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8px] font-mono font-bold rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 leading-none whitespace-nowrap" dir="ltr">WS</span>' : '') +
-													(enableXhttp ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8px] font-mono font-bold rounded-md border border-cyan-300 dark:border-cyan-700 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300 leading-none whitespace-nowrap" dir="ltr">XHTTP</span>' : '') +
-													(enableGrpc ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8px] font-mono font-bold rounded-md border border-fuchsia-300 dark:border-fuchsia-700 bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-950/50 dark:text-fuchsia-300 leading-none whitespace-nowrap" dir="ltr">gRPC</span>' : '') +
+											'<div class="flex items-start gap-1 flex-1 min-w-0">' +
+												'<span class="text-[9.5px] font-bold text-gray-500 dark:text-zinc-400 whitespace-nowrap shrink-0 mt-0.5">پروتکل:</span>' +
+												'<div class="flex flex-col gap-1 min-w-0">' +
+													((enableVless || enableTrojan || enableSS) ? '<div class="flex items-center gap-1 flex-nowrap">' +
+														(enableVless ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8.5px] font-semibold rounded-md border border-blue-200 dark:border-blue-800 bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400 leading-none whitespace-nowrap" dir="ltr">VLESS</span>' : '') +
+														(enableTrojan ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8.5px] font-semibold rounded-md border border-purple-200 dark:border-purple-800 bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400 leading-none whitespace-nowrap" dir="ltr">Trojan</span>' : '') +
+														(enableSS ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8.5px] font-semibold rounded-md border border-yellow-200 dark:border-yellow-800 bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400 leading-none whitespace-nowrap" dir="ltr">SS</span>' : '') +
+													'</div>' : '') +
+													((enableWs || enableXhttp || enableGrpc) ? '<div class="flex items-center gap-1 flex-nowrap">' +
+														(enableWs ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8px] font-mono font-bold rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 leading-none whitespace-nowrap" dir="ltr">WS</span>' : '') +
+														(enableXhttp ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8px] font-mono font-bold rounded-md border border-cyan-300 dark:border-cyan-700 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300 leading-none whitespace-nowrap" dir="ltr">XHTTP</span>' : '') +
+														(enableGrpc ? '<span class="inline-flex items-center justify-center px-1.5 py-0.5 text-[8px] font-mono font-bold rounded-md border border-fuchsia-300 dark:border-fuchsia-700 bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-950/50 dark:text-fuchsia-300 leading-none whitespace-nowrap" dir="ltr">gRPC</span>' : '') +
+													'</div>' : '') +
 												'</div>' +
 											'</div>' +
-											'<div class="w-px h-4 bg-gray-300 dark:bg-zinc-700 mx-1.5 rounded-full"></div>' +
+											'<div class="w-px self-stretch bg-gray-300 dark:bg-zinc-700 mx-1.5 rounded-full"></div>' +
 											'<div class="flex items-center justify-between gap-1 flex-1 min-w-0 pl-0.5">' +
-												'<div class="flex items-center gap-1">' +
-													'<span class="text-[9.5px] font-bold text-gray-500 dark:text-zinc-400">تعداد کانفیگ ها:</span>' +
-													'<button type="button" onclick="openConfigCountWarning();" class="text-red-500 hover:text-red-400 transition-transform hover:scale-125 cursor-pointer inline-flex items-center" title="راهنما"><svg class="w-3 h-3 animate-pulse drop-shadow-[0_0_6px_rgba(239,68,68,0.8)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></button>' +
+												'<div class="flex items-center gap-1 min-w-0">' +
+													'<span class="text-[9.5px] font-bold text-gray-500 dark:text-zinc-400 whitespace-nowrap">تعداد کانفیگ ها:</span>' +
+													'<button type="button" onclick="openConfigCountWarning();" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-red-500/15 dark:bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/45 dark:border-red-500/55 rounded-md text-[8.5px] font-black leading-none active:scale-95 transition-colors shadow-sm zeus-important-blink-red cursor-pointer whitespace-nowrap flex-shrink-0" title="فرمول محاسبه"><svg class="w-2.5 h-2.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-5a5 5 0 0110 0v5"></path><path d="M5 18h14a1 1 0 011 1v1a1 1 0 01-1 1H5a1 1 0 01-1-1v-1a1 1 0 011-1z"></path><path d="M12 2v3"></path><path d="M4.93 5.93l2.12 2.12"></path><path d="M19.07 5.93l-2.12 2.12"></path></svg><span>مهم</span></button>' +
 												'</div>' +
 												configsCountHtml.replace('h-6 text-xs', 'h-5 text-[11px]') +
 											'</div>' +
@@ -14964,10 +15215,8 @@ async function executeRocketCreate() {
 					infoAcc.classList.toggle('is-open', needsXhttpNotice);
 				}
 			}
-			const wsPortsNote = document.getElementById('ws-ports-http-note');
 			const wsPortsDisabledBanner = document.getElementById('ws-ports-disabled-banner');
 			const wsPortsGridWrap = document.getElementById('ws-ports-grid-wrap');
-			if (wsPortsNote) wsPortsNote.classList.toggle('hidden', !(xhttpOn || grpcOn));
 			if (wsPortsDisabledBanner) wsPortsDisabledBanner.classList.toggle('hidden', wsOn);
 			if (wsPortsGridWrap) {
 				wsPortsGridWrap.classList.toggle('opacity-50', !wsOn);
@@ -15004,11 +15253,18 @@ async function executeRocketCreate() {
 				if (customPortInputEl) customPortInputEl.disabled = false;
 				allPortCbs.forEach(cb => {
 					const isNonTls = (typeof nonTlsPorts !== 'undefined' && Array.isArray(nonTlsPorts)) ? nonTlsPorts.includes(cb.value) : false;
-					if (dialModeActiveNow && isNonTls) {
+					const lbl = (cb && typeof cb.closest === 'function') ? cb.closest('label') : null;
+					if (cb.value === '443' && (xhttpOn || grpcOn)) {
+						cb.checked = true;
+						cb.disabled = true;
+						if (lbl) { lbl.classList.add('opacity-75', 'cursor-not-allowed'); lbl.title = 'بستر XHTTP / gRPC همیشه روی پورت ۴۴۳ فعال است'; }
+					} else if (dialModeActiveNow && isNonTls) {
 						cb.checked = false;
 						cb.disabled = true;
+						if (lbl) { lbl.classList.add('opacity-40', 'cursor-not-allowed'); lbl.title = ''; }
 					} else {
 						cb.disabled = false;
+						if (lbl) { lbl.classList.remove('opacity-40', 'opacity-75', 'cursor-not-allowed'); lbl.title = ''; }
 					}
 				});
 				if (dialModeActiveNow && typeof window.enforceDialModeTlsOnlyPorts === 'function') {
@@ -15435,6 +15691,7 @@ async function executeRocketCreate() {
 			const customPortsRaw = document.getElementById('input-custom-ports') ? document.getElementById('input-custom-ports').value : '';
 			const customPortsArray = customPortsRaw.replace(/ +/g, ',').split(',').map(p => p.trim()).filter(p => p.length > 0);
 			let checkedPorts = Array.from(document.querySelectorAll('input[name="ports"]:checked')).map(cb => cb.value).concat(customPortsArray);
+			if ((xhttpEnabled || grpcEnabled) && !checkedPorts.includes('443')) checkedPorts.unshift('443');
 			checkedPorts = [...new Set(checkedPorts)];
 			const block_porn = document.getElementById('input-block-porn').checked ? 1 : 0;
 			const block_ads = document.getElementById('input-block-ads').checked ? 1 : 0;
@@ -18396,21 +18653,26 @@ const WORKER_DONATE_URL = "https://si-491177.taile4bcbb.ts.net/donate";
 		</div>
 	</div>
 <div id="qr-modal" class="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 opacity-0 pointer-events-none transition-opacity duration-200 ease-out overscroll-contain">
-	<div id="qr-modal-card" class="w-full max-w-sm bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200 text-center">
-		<div class="p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
-		<div class="flex justify-between items-center mb-4">
-			<h3 class="text-lg font-bold text-gray-900 dark:text-white">QR Code</h3>
-			<button onclick="toggleQrModal(false)" class="p-1.5 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm">
-				<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+	<div id="qr-modal-card" class="w-full max-w-sm md:max-w-xl bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transform transition-all scale-95 opacity-0 duration-200 text-center">
+		<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar">
+		<div class="flex justify-between items-center mb-4 pb-3 border-b border-gray-200 dark:border-amoled-border">
+			<h3 class="text-base sm:text-lg font-bold text-gray-900 dark:text-white">QR Code</h3>
+			<button onclick="toggleQrModal(false)" class="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all duration-200 shadow-sm cursor-pointer">
+				<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 			</button>
 		</div>
-		<div class="flex justify-center bg-gray-100 dark:bg-amoled-bg p-4 rounded-md mb-4 border border-gray-200 dark:border-amoled-border">
-			<div id="qrcode-container"></div>
+		<div class="flex flex-col md:flex-row items-center gap-5">
+			<div class="flex justify-center bg-gray-100 dark:bg-amoled-bg p-4 rounded-xl border border-gray-200 dark:border-amoled-border flex-shrink-0">
+				<div id="qrcode-container"></div>
+			</div>
+			<div class="flex-1 w-full flex flex-col gap-3 md:text-right">
+				<p class="hidden md:block text-xs text-gray-600 dark:text-slate-400 leading-relaxed font-medium">برای وارد کردن سریع اشتراک در کلاینت موبایل یا ویندوز، بارکد را اسکن کنید یا تصویر آن را ذخیره نمایید.</p>
+				<button onclick="downloadQrCode()" class="w-full py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-xl text-sm transition duration-200 shadow-sm flex items-center justify-center gap-2 cursor-pointer">
+					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+					دانلود تصویر QR
+				</button>
+			</div>
 		</div>
-		<button onclick="downloadQrCode()" class="w-full py-2.5 bg-transparent border-2 border-green-600 text-green-700 hover:bg-green-900/20 hover:text-green-800 dark:border-green-500 dark:text-green-500 dark:hover:bg-green-900/40 dark:hover:text-green-400 font-bold rounded-md text-sm transition duration-200 shadow-sm flex items-center justify-center gap-2">
-			<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-			دانلود تصویر QR
-		</button>
 		</div>
 	</div>
 </div>
