@@ -4849,7 +4849,7 @@ function getSelectedUserProxy(userSocks5, request) {
 	if (request) {
 		try {
 			const url = new URL(request.url);
-			const pathMatch = url.pathname.match(/\/loc-(\d+)/);
+			const pathMatch = zeusNormalizePathname(url.pathname).match(/\/loc-(\d+)/);
 			if (pathMatch) {
 				idx = parseInt(pathMatch[1], 10);
 			} else {
@@ -5166,12 +5166,15 @@ function zeusXhttpDoLocationOpt(request) {
 	else if (continent === "AF") hint = "afr";
 	return { locationHint: hint };
 }
-function zeusHttpTransportMatch(request, pathname) {
+function zeusNormalizePathname(pathname) {
 	let cleanPath = String(pathname || "");
 	if (cleanPath.includes("%2F") || cleanPath.includes("%2f")) {
 		cleanPath = cleanPath.replace(/%2[fF]/g, "/");
 	}
-	cleanPath = cleanPath.replace(/\/{2,}/g, "/");
+	return cleanPath.replace(/\/{2,}/g, "/");
+}
+function zeusHttpTransportMatch(request, pathname) {
+	const cleanPath = zeusNormalizePathname(pathname);
 	const m = /^\/stream\/PANEL_ZEUS\/([0-9a-fA-F]{12})\/(xhttp|grpc)(\/loc-\d+)?(?:\/([A-Za-z0-9_-]{1,128})(?:\/(\d{1,12}))?)?\/?$/.exec(cleanPath);
 	if (!m) return null;
 	const userSuffix = m[1], kind = m[2], locPart = m[3] || "", seg1 = m[4] || "", seg2 = m[5] || "";
@@ -5955,8 +5958,9 @@ async function handlevIees(env, storedData = null, ctx = null, request = null, h
 		if (chunkBuffer.byteLength < 17) return;
 		const candidateUUID = extractUUIDFromvIees(chunkBuffer);
 		const candidatePath = "/stream/PANEL_ZEUS/" + ((candidateUUID || "").split("-")[4] || "default");
+		const reqNormPath = request ? zeusNormalizePathname(new URL(request.url).pathname) : "";
 		const isVlessHeader = chunkBuffer[0] <= 3 && Boolean(candidateUUID) &&
-			(!request || new URL(request.url).pathname.toLowerCase().startsWith(candidatePath.toLowerCase()));
+			(!request || reqNormPath.toLowerCase().startsWith(candidatePath.toLowerCase()));
 		const trojanPrefix = TEXT_DECODER.decode(chunkBuffer.slice(0, Math.min(56, chunkBuffer.byteLength)));
 		const couldBeTrojan = /^[0-9a-f]+$/i.test(trojanPrefix) &&
 			(chunkBuffer.byteLength <= 56 || chunkBuffer[56] === 0x0D) &&
@@ -5981,8 +5985,7 @@ async function handlevIees(env, storedData = null, ctx = null, request = null, h
 				if (httpTransport) { serverSock.close(); return; }
 				if (chunkBuffer.byteLength < 50) { isHeaderParsing = false; return; }
 				if (request) {
-					const reqUrl = new URL(request.url);
-					const pathParts = reqUrl.pathname.split("/");
+					const pathParts = zeusNormalizePathname(new URL(request.url).pathname).split("/");
 					if (pathParts.length >= 4) userLookupKey = pathParts[3];
 				}
 				if (userLookupKey && /^[0-9a-f]{12}$/i.test(userLookupKey)) {
@@ -6193,9 +6196,8 @@ async function handlevIees(env, storedData = null, ctx = null, request = null, h
 		}
 		reqUUID = user.uuid;
 		if (request) {
-			const reqUrl = new URL(request.url);
 			const expectedPath = "/stream/PANEL_ZEUS/" + ((user.uuid || "").split("-")[4] || "default");
-			if (!reqUrl.pathname.startsWith(expectedPath)) {
+			if (!zeusNormalizePathname(new URL(request.url).pathname).startsWith(expectedPath)) {
 				serverSock.close();
 				return;
 			}
