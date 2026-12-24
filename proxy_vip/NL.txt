@@ -1,1 +1,3 @@
-http://NYx:NYx@104.207.90.32:20708
+socks5://yruwbbam:YKtWWGdfGRcV@5.231.123.175:1080
+http://NYx:NYx@cdn.x404x.cyou:20002
+http://NYx:NYx@cdn.x404x.cyou:20003
