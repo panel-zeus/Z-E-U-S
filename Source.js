@@ -8035,16 +8035,16 @@ const COMMON_HEAD = `
 		background-color: rgba(4, 5, 8, 0.94) !important;
 		border-color: #2e3648 !important;
 	}
-	html.dark.theme-amoled [class*="bg-[#15181e]"],
-	html.dark.theme-amoled [class*="bg-[#0b1222]"] {
+	html.dark.theme-amoled [class*="dark:bg-[#15181e]"]:not(.is-pill-active):not(.border-cyan-500):not(.border-purple-500):not(.border-green-500):not(.border-orange-500):not(.border-amber-500):not(.border-blue-500),
+	html.dark.theme-amoled [class*="dark:bg-[#0b1222]"]:not(.is-pill-active):not(.border-cyan-500):not(.border-purple-500) {
 		background-color: #050609 !important;
 	}
-	html.dark.theme-amoled [class*="bg-[#121c35]"],
-	html.dark.theme-amoled [class*="bg-zinc-900"],
-	html.dark.theme-amoled [class*="bg-zinc-800"] {
+	html.dark.theme-amoled [class*="dark:bg-[#121c35]"]:not(.is-pill-active):not([type="checkbox"]),
+	html.dark.theme-amoled [class*="dark:bg-zinc-900"]:not(.is-pill-active):not([type="checkbox"]),
+	html.dark.theme-amoled [class*="dark:bg-zinc-800"]:not(.is-pill-active):not([type="checkbox"]) {
 		background-color: #0a0c12 !important;
 	}
-	html.dark.theme-amoled [class*="border-[#1e3a5f]"] {
+	html.dark.theme-amoled [class*="dark:border-[#1e3a5f]"]:not(.is-pill-active) {
 		border-color: #2e3648 !important;
 	}
 	html.dark [id$="-modal"].fixed.inset-0 {
@@ -8280,11 +8280,20 @@ const COMMON_HEAD = `
 		#user-tabs-stage.is-animating {
 			overflow: hidden;
 		}
+		html.dark .placement-mode-label.is-pill-active,
+		html.dark .placement-provider-label.is-pill-active,
+		html.dark.theme-amoled .placement-mode-label.is-pill-active,
+		html.dark.theme-amoled .placement-provider-label.is-pill-active,
 		.placement-mode-label.is-pill-active,
 		.placement-provider-label.is-pill-active {
 			background-color: transparent !important;
 			border-color: transparent !important;
+			transition-property: color, transform, scale !important;
 		}
+		html.dark .placement-mode-label.is-pill-active:hover,
+		html.dark .placement-provider-label.is-pill-active:hover,
+		html.dark.theme-amoled .placement-mode-label.is-pill-active:hover,
+		html.dark.theme-amoled .placement-provider-label.is-pill-active:hover,
 		.placement-mode-label.is-pill-active:hover,
 		.placement-provider-label.is-pill-active:hover {
 			border-color: transparent !important;
@@ -14443,6 +14452,22 @@ const PLACEMENT_DATA = {
 				updatePlacementProviderPill(true);
 			}
 		});
+		if (typeof ResizeObserver !== 'undefined') {
+			document.addEventListener('DOMContentLoaded', () => {
+				const syncPlacementPills = () => {
+					const pm = document.getElementById('placement-modal');
+					if (pm && !pm.classList.contains('pointer-events-none')) {
+						updatePlacementModePill(true);
+						updatePlacementProviderPill(true);
+					}
+				};
+				const ro = new ResizeObserver(syncPlacementPills);
+				const mTrack = document.getElementById('placement-mode-track');
+				const pTrack = document.getElementById('placement-provider-track');
+				if (mTrack) ro.observe(mTrack);
+				if (pTrack) ro.observe(pTrack);
+			});
+		}
 		function togglePlacementManualMode(immediate = false) {
 			const checkedInput = document.querySelector('input[name="placement-mode"]:checked');
 			const mode = checkedInput ? checkedInput.value : 'none';
@@ -14457,11 +14482,29 @@ const PLACEMENT_DATA = {
 			if (mode === 'manual') {
 				window.setZeusAccordion(manualSection, null, true, immediate);
 				renderPlacementRegions(immediate);
-				requestAnimationFrame(() => updatePlacementProviderPill(true));
+				requestAnimationFrame(() => {
+					updatePlacementModePill(true);
+					updatePlacementProviderPill(true);
+				});
+				if (!immediate) {
+					setTimeout(() => {
+						const pm = document.getElementById('placement-modal');
+						if (pm && !pm.classList.contains('pointer-events-none')) {
+							updatePlacementModePill(true);
+							updatePlacementProviderPill(true);
+						}
+					}, 340);
+				}
 			} else if (mode === 'smart') {
 				window.setZeusAccordion(manualSection, null, false, immediate);
 				hiddenInput.value = 'smart';
 				submitBtn.disabled = false;
+				if (!immediate) {
+					setTimeout(() => {
+						const pm = document.getElementById('placement-modal');
+						if (pm && !pm.classList.contains('pointer-events-none')) updatePlacementModePill(true);
+					}, 340);
+				}
 			} else {
 				window.setZeusAccordion(manualSection, null, false, immediate);
 				hiddenInput.value = '';
