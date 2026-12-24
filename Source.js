@@ -1899,6 +1899,37 @@ async function zeusServeCamouflagePage(request, url, env) {
 		rawCamo = camoRow && camoRow.value ? String(camoRow.value).trim() : "";
 	} catch (e) { }
 	if (!rawCamo) return await renderDefault();
+	const BUILTIN_CAMO_PAGES = {
+		"builtin:nginx": {
+			status: 200,
+			type: "text/html; charset=utf-8",
+			body: "<!DOCTYPE html><html><head><title>Welcome to nginx!</title><style>html{color-scheme:light dark}body{width:35em;margin:0 auto;font-family:Tahoma,Verdana,Arial,sans-serif}</style></head><body><h1>Welcome to nginx!</h1><p>If you see this page, the nginx web server is successfully installed and working. Further configuration is required.</p><p>For online documentation and support please refer to <a href=\"http://nginx.org/\">nginx.org</a>.<br/>Commercial support is available at <a href=\"http://nginx.com/\">nginx.com</a>.</p><p><em>Thank you for using nginx.</em></p></body></html>"
+		},
+		"builtin:maintenance": {
+			status: 503,
+			type: "text/html; charset=utf-8",
+			headers: { "Retry-After": "3600" },
+			body: "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>503 Maintenance</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px}.box{max-width:420px}h1{font-size:20px;margin:0 0 8px}p{font-size:14px;color:#94a3b8;margin:0}</style></head><body><div class=\"box\"><h1>Scheduled Maintenance</h1><p>We are currently performing scheduled updates. Please check back soon.</p></div></body></html>"
+		},
+		"builtin:coming-soon": {
+			status: 200,
+			type: "text/html; charset=utf-8",
+			body: "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Coming Soon</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#090d16;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px}.box{max-width:420px}h1{font-size:22px;margin:0 0 8px}p{font-size:14px;color:#64748b;margin:0}</style></head><body><div class=\"box\"><h1>Coming Soon</h1><p>This site is currently under construction.</p></div></body></html>"
+		},
+		"builtin:api": {
+			status: 200,
+			type: "application/json; charset=utf-8",
+			headers: { "Cache-Control": "no-store" },
+			body: JSON.stringify({ status: "ok", version: "1.0.0", service: "edge-gateway" })
+		}
+	};
+	const builtinPage = BUILTIN_CAMO_PAGES[rawCamo.toLowerCase()];
+	if (builtinPage) {
+		return new Response(builtinPage.body, {
+			status: builtinPage.status,
+			headers: Object.assign({ "Content-Type": builtinPage.type }, builtinPage.headers || {})
+		});
+	}
 	try {
 		let targetOrigin = "";
 		let basePathOverride = "";
@@ -11860,7 +11891,7 @@ const HTML_TEMPLATES = {
 			</div>
 			<div class="p-5 sm:p-6 overflow-y-auto flex-1 overscroll-contain touch-pan-y custom-scrollbar space-y-4">
 				<div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
-					<div class="space-y-4 md:pl-2">
+					<div class="space-y-4 md:pl-2 min-w-0">
 						<div>
 							<label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-zinc-300">نرخ رفرش خودکار پـنـل</label>
 							<div class="relative">
@@ -11905,16 +11936,37 @@ const HTML_TEMPLATES = {
 						</div>
 						<div class="pt-3.5 border-t border-gray-200 dark:border-zinc-700/80">
 							<label class="block text-xs font-bold text-gray-800 dark:text-zinc-200 mb-1.5">🌐 سایت استتار صفحه اصلی (اختیاری)</label>
-							<input type="text" id="settings-camouflage-url" dir="ltr" placeholder="خالی = صفحه پیش‌فرض | مثال: https://example.com یا 404" class="w-full px-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-mono text-gray-800 dark:text-zinc-100 placeholder-gray-400">
-							<span class="block text-[10px] text-gray-400 mt-1">بازکردن ریشه دامنه (بدون <span dir="ltr">/panel</span>) محتوای این سایت یا کد خطا را نمایش می‌دهد.</span>
-						</div>
-						<div class="pt-3.5 border-t border-gray-200 dark:border-zinc-700/80">
-							<button type="button" onclick="openPlacementModal()" class="w-full py-2.5 bg-transparent border-2 border-cyan-500 text-cyan-600 hover:bg-cyan-50 dark:border-cyan-500/80 dark:text-cyan-400 dark:hover:bg-cyan-900/20 font-bold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer">
-								تغییر ریجن پنل 🌐
-							</button>
+							<div class="relative">
+								<input type="text" id="settings-camouflage-url" dir="ltr" oninput="handleCamoInputChange()" placeholder="https://example.com" class="w-full pl-9 pr-3 py-2 bg-white dark:bg-amoled-input border border-gray-300 dark:border-amoled-border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-mono text-gray-800 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500">
+								<button type="button" id="camo-clear-btn" onclick="clearCamoInput()" title="پاک کردن" class="hidden absolute inset-y-0 left-2 my-auto w-6 h-6 rounded-lg items-center justify-center text-gray-400 hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer">
+									<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>
+								</button>
+							</div>
+							<div class="grid grid-cols-3 gap-1.5 mt-2">
+								<button type="button" id="camo-btn-net" onclick="toggleCamoMenu('net')" class="min-w-0 py-2 px-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/50 hover:border-sky-400 text-sky-600 dark:text-sky-300 text-[10.5px] font-bold transition-all active:scale-95 flex items-center justify-between gap-1 cursor-pointer whitespace-nowrap">
+									<span class="truncate">خطای شبکه</span>
+									<svg id="camo-chevron-net" class="w-3 h-3 shrink-0 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
+								</button>
+								<button type="button" id="camo-btn-cf" onclick="toggleCamoMenu('cf')" class="min-w-0 py-2 px-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/50 hover:border-amber-400 text-amber-600 dark:text-amber-300 text-[10.5px] font-bold transition-all active:scale-95 flex items-center justify-between gap-1 cursor-pointer whitespace-nowrap">
+									<span class="truncate">خطای کلودفلر</span>
+									<svg id="camo-chevron-cf" class="w-3 h-3 shrink-0 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
+								</button>
+								<button type="button" id="camo-btn-site" onclick="toggleCamoMenu('site')" class="min-w-0 py-2 px-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/50 hover:border-emerald-400 text-emerald-600 dark:text-emerald-300 text-[10.5px] font-bold transition-all active:scale-95 flex items-center justify-between gap-1 cursor-pointer whitespace-nowrap">
+									<span class="truncate">سایت و قالب</span>
+									<svg id="camo-chevron-site" class="w-3 h-3 shrink-0 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
+								</button>
+							</div>
+							<div id="camo-dropdown-panel" class="hidden mt-2 rounded-xl bg-gray-50 dark:bg-[#050913] border border-gray-200 dark:border-[#1e3a5f] p-2 shadow-lg">
+								<div class="flex items-center justify-between px-1.5 pb-1.5 mb-1.5 border-b border-gray-200 dark:border-[#1e3a5f]/70">
+									<span id="camo-menu-title" class="text-[11px] font-bold text-gray-700 dark:text-zinc-200">انتخاب کد خطا</span>
+									<button type="button" onclick="toggleCamoMenu(null)" class="text-[10px] font-bold text-gray-400 hover:text-rose-500 transition cursor-pointer">بستن</button>
+								</div>
+								<div id="camo-dropdown-list" class="max-h-44 overflow-y-auto overscroll-contain custom-scrollbar grid grid-cols-1 gap-1"></div>
+							</div>
+							<span id="camo-helper-text" class="block text-[10px] text-gray-400 mt-1.5 whitespace-nowrap truncate">محتوای صفحه اصلی دامنه (خالی = صفحه پیش‌فرض)</span>
 						</div>
 					</div>
-					<div class="space-y-4 md:border-r md:border-gray-200 md:dark:border-zinc-700/80 md:pr-5 pt-4 md:pt-0 border-t-2 md:border-t-0 border-gray-300 dark:border-zinc-700">
+					<div class="space-y-4 md:border-r md:border-gray-200 md:dark:border-zinc-700/80 md:pr-5 pt-4 md:pt-0 border-t-2 md:border-t-0 border-gray-300 dark:border-zinc-700 min-w-0">
 						<div>
 							<h4 class="text-sm font-bold mb-3 text-gray-800 dark:text-zinc-200">🔒 تغییر رمز عبور مدیریت</h4>
 							<div class="space-y-2.5">
@@ -11940,6 +11992,11 @@ const HTML_TEMPLATES = {
 								</button>
 							</div>
 							<input type="file" id="backup-file-input" onchange="importUsersBackup(event)" accept=".json" class="hidden">
+						</div>
+						<div class="pt-3.5 border-t border-gray-200 dark:border-zinc-700/80">
+							<button type="button" onclick="openPlacementModal()" class="w-full py-2.5 bg-transparent border-2 border-cyan-500 text-cyan-600 hover:bg-cyan-50 dark:border-cyan-500/80 dark:text-cyan-400 dark:hover:bg-cyan-900/20 font-bold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer">
+								تغییر ریجن پنل 🌐
+							</button>
 						</div>
 					</div>
 				</div>
@@ -12827,16 +12884,151 @@ ${COMMON_TOAST_HTML}
 			document.getElementById('input-ech-value').value = results.join('\\n');
 			if (typeof showToast === 'function') { showToast('ترکیب‌ها با موفقیت ساخته شدند (' + results.length + ' مورد)'); }
 		}
+		const CAMO_ERROR_PRESETS = {
+			net: [
+				{ code: '404', label: 'Not Found (صفحه یافت نشد)' },
+				{ code: '403', label: 'Forbidden (دسترسی مسدود)' },
+				{ code: '500', label: 'Internal Server Error (خطای سرور)' },
+				{ code: '502', label: 'Bad Gateway (درگاه نامعتبر)' },
+				{ code: '503', label: 'Service Unavailable (خارج از دسترس)' },
+				{ code: '504', label: 'Gateway Timeout (اتمام زمان درگاه)' },
+				{ code: '400', label: 'Bad Request (درخواست نامعتبر)' },
+				{ code: '401', label: 'Unauthorized (عدم احراز هویت)' },
+				{ code: '408', label: 'Request Timeout (وقفه درخواست)' },
+				{ code: '410', label: 'Gone (حذف شده)' },
+				{ code: '429', label: 'Too Many Requests (محدودیت درخواست)' },
+				{ code: '451', label: 'Unavailable For Legal Reasons' }
+			],
+			cf: [
+				{ code: '1101', label: 'Worker Threw Exception (خطای ورکر)' },
+				{ code: '1102', label: 'Worker Exceeded Limits (مصرف ورکر)' },
+				{ code: '1020', label: 'Access Denied (فایروال کلودفلر)' },
+				{ code: '1016', label: 'Origin DNS Error (خطای DNS مبدا)' },
+				{ code: '1015', label: 'Rate Limited (محدودیت نرخ)' },
+				{ code: '1033', label: 'Cloudflare Tunnel Error (خطای تانل)' },
+				{ code: '520', label: 'Unknown Error (خطای ناشناخته)' },
+				{ code: '521', label: 'Web Server Is Down (سرور خاموش)' },
+				{ code: '522', label: 'Connection Timed Out (اتمام زمان)' },
+				{ code: '523', label: 'Origin Unreachable (عدم دسترسی مبدا)' },
+				{ code: '524', label: 'Timeout Occurred (تاخیر پاسخ سرور)' },
+				{ code: '525', label: 'SSL Handshake Failed (خطای SSL)' },
+				{ code: '526', label: 'Invalid SSL Certificate (گواهی SSL)' },
+				{ code: '530', label: 'Origin DNS / Cloudflare Error' },
+				{ code: '1000', label: 'DNS Prohibited IP (IP غیرمجاز)' },
+				{ code: '1001', label: 'DNS Resolution Error (خطای دامنه)' },
+				{ code: '1003', label: 'Direct IP Access Not Allowed' },
+				{ code: '1014', label: 'CNAME Cross-User Banned' },
+				{ code: '1200', label: 'Rate Limited (محدودیت لبه)' }
+			],
+			site: [
+				{ code: 'builtin:nginx', badge: 'NGINX', label: 'صفحه پیش‌فرض وب‌سرور (آنی)' },
+				{ code: 'builtin:maintenance', badge: '503', label: 'در حال بروزرسانی / تعمیرات (آنی)' },
+				{ code: 'builtin:coming-soon', badge: 'SOON', label: 'سایت در حال ساخت (آنی)' },
+				{ code: 'builtin:api', badge: 'JSON', label: 'خروجی API Gateway (آنی)' },
+				{ code: 'https://example.com', badge: 'WEB', label: 'example.com (فوق‌سبک)' },
+				{ code: 'https://nginx.org', badge: 'WEB', label: 'nginx.org (وب‌سرور رسمی)' },
+				{ code: 'https://httpd.apache.org', badge: 'WEB', label: 'httpd.apache.org (آپاچی)' },
+				{ code: 'https://www.w3.org', badge: 'WEB', label: 'w3.org (استاندارد وب)' },
+				{ code: 'https://www.ietf.org', badge: 'WEB', label: 'ietf.org (مستندات شبکه)' },
+				{ code: 'https://go.dev', badge: 'WEB', label: 'go.dev (زبان Go)' },
+				{ code: 'https://www.kernel.org', badge: 'WEB', label: 'kernel.org (لینوکس کرنل)' },
+				{ code: 'https://nodejs.org', badge: 'WEB', label: 'nodejs.org (نودجی‌اس)' }
+			]
+		};
+		const CAMO_MENU_THEME = {
+			net: { title: '🌐 انتخاب خطای شبکه (HTTP)', ring: 'ring-sky-400', row: 'bg-sky-500/20 border-sky-400/70 text-sky-700 dark:text-sky-200', badge: 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-500/40' },
+			cf: { title: '☁️ انتخاب خطای کلودفلر', ring: 'ring-amber-400', row: 'bg-amber-500/20 border-amber-400/70 text-amber-700 dark:text-amber-200', badge: 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/40' },
+			site: { title: '✨ سایت‌های آماده و قالب سرور', ring: 'ring-emerald-400', row: 'bg-emerald-500/20 border-emerald-400/70 text-emerald-700 dark:text-emerald-200', badge: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/40' }
+		};
+		let _activeCamoMenu = null;
+		function syncCamoControlsState() {
+			const inp = document.getElementById('settings-camouflage-url');
+			const clrBtn = document.getElementById('camo-clear-btn');
+			const val = inp ? inp.value.trim() : '';
+			if (clrBtn) {
+				clrBtn.classList.toggle('hidden', !val);
+				clrBtn.classList.toggle('flex', Boolean(val));
+			}
+			for (const type of ['net', 'cf', 'site']) {
+				const btn = document.getElementById('camo-btn-' + type);
+				if (!btn) continue;
+				const isActive = _activeCamoMenu === type || CAMO_ERROR_PRESETS[type].some(x => x.code === val);
+				btn.classList.toggle('ring-2', isActive);
+				btn.classList.toggle(CAMO_MENU_THEME[type].ring, isActive);
+			}
+		}
+		function handleCamoInputChange() {
+			syncCamoControlsState();
+			if (_activeCamoMenu) renderCamoMenu(_activeCamoMenu);
+		}
+		function clearCamoInput() {
+			const inp = document.getElementById('settings-camouflage-url');
+			if (inp) {
+				inp.value = '';
+				inp.focus();
+			}
+			syncCamoControlsState();
+			if (_activeCamoMenu) renderCamoMenu(_activeCamoMenu);
+		}
+		function selectCamoCode(code) {
+			const inp = document.getElementById('settings-camouflage-url');
+			if (inp) inp.value = code;
+			toggleCamoMenu(null);
+			syncCamoControlsState();
+		}
+		function renderCamoMenu(type) {
+			const listEl = document.getElementById('camo-dropdown-list');
+			const titleEl = document.getElementById('camo-menu-title');
+			const inp = document.getElementById('settings-camouflage-url');
+			const theme = CAMO_MENU_THEME[type];
+			if (!listEl || !CAMO_ERROR_PRESETS[type] || !theme) return;
+			const curVal = inp ? inp.value.trim() : '';
+			if (titleEl) titleEl.textContent = theme.title;
+			listEl.innerHTML = CAMO_ERROR_PRESETS[type].map(item => {
+				const active = curVal === item.code;
+				const rowCls = active
+					? theme.row
+					: 'bg-white dark:bg-[#0b1222] border-gray-200/80 dark:border-[#1e3a5f]/70 hover:bg-gray-100 dark:hover:bg-[#121c35] text-gray-700 dark:text-zinc-300';
+				return '<button type="button" onclick="selectCamoCode(\\'' + item.code + '\\')" class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition cursor-pointer ' + rowCls + '">' +
+					'<span class="truncate text-right">' + item.label + '</span>' +
+					'<span dir="ltr" class="font-mono font-black px-1.5 py-0.5 rounded border text-[10px] shrink-0 ' + theme.badge + '">' + (item.badge || item.code) + '</span>' +
+					'</button>';
+			}).join('');
+		}
+		function toggleCamoMenu(type) {
+			const panel = document.getElementById('camo-dropdown-panel');
+			if (!type || _activeCamoMenu === type) {
+				_activeCamoMenu = null;
+				if (panel) panel.classList.add('hidden');
+			} else {
+				_activeCamoMenu = type;
+				renderCamoMenu(type);
+				if (panel) panel.classList.remove('hidden');
+			}
+			for (const k of ['net', 'cf', 'site']) {
+				const chev = document.getElementById('camo-chevron-' + k);
+				if (chev) chev.classList.toggle('rotate-180', _activeCamoMenu === k);
+			}
+			syncCamoControlsState();
+		}
 		function toggleSettingsModal(show) {
 			setModalState('settings-modal', show);
-			if (show) {
-				const camoInp = document.getElementById('settings-camouflage-url');
-				if (camoInp) {
-					fetch('/api/settings/bulk', { cache: 'no-store' })
-						.then(r => r.ok ? r.json() : {})
-						.then(s => { if (s && typeof s.camouflage_url === 'string') camoInp.value = s.camouflage_url; })
-						.catch(() => {});
-				}
+			if (!show) {
+				toggleCamoMenu(null);
+				return;
+			}
+			const camoInp = document.getElementById('settings-camouflage-url');
+			if (camoInp) {
+				syncCamoControlsState();
+				fetch('/api/settings/bulk', { cache: 'no-store' })
+					.then(r => r.ok ? r.json() : {})
+					.then(s => {
+						if (s && typeof s.camouflage_url === 'string') {
+							camoInp.value = s.camouflage_url;
+							syncCamoControlsState();
+						}
+					})
+					.catch(() => {});
 			}
 		}
 		window.toggleAutoResetInputs = function(show) {
