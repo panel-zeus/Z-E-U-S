@@ -2357,6 +2357,27 @@ const Router = {
 		} catch (e) { }
 		return null;
 	},
+	async resolveWorkerScriptName(accountId, scriptHint, hostname, cfHeaders) {
+		const cleanHint = String(scriptHint || "").trim();
+		const cleanHost = String(hostname || "").trim().toLowerCase();
+		if (cleanHint) {
+			try {
+				const bRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${cleanHint}/bindings`, { headers: cfHeaders });
+				if (bRes.ok) return cleanHint;
+			} catch (e) { }
+		}
+		if (cleanHost && zeusIsCustomDomain(cleanHost)) {
+			try {
+				const dRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/domains`, { headers: cfHeaders });
+				const dData = await dRes.json().catch(() => ({}));
+				if (dRes.ok && dData.success && Array.isArray(dData.result)) {
+					const found = dData.result.find(d => d && d.enabled !== false && String(d.hostname || "").trim().toLowerCase() === cleanHost && d.service);
+					if (found && found.service) return String(found.service).trim();
+				}
+			} catch (e) { }
+		}
+		return cleanHint;
+	},
 	async resolveCloudflareAccount(env, scriptName, hostname, isPages, cfHeaders, invalidMsg = "توکن نامعتبر است یا اکانتی یافت نشد.") {
 		if (env.CF_ACCOUNT_ID) return env.CF_ACCOUNT_ID;
 		const accRes = await fetch("https://api.cloudflare.com/client/v4/accounts", { headers: cfHeaders });
@@ -2365,15 +2386,27 @@ const Router = {
 		const accounts = accData?.result;
 		if (!accData.success || !Array.isArray(accounts) || accounts.length === 0) throw new Error(invalidMsg);
 		if (accounts.length === 1) return accounts[0].id;
+		const cleanHost = String(hostname || "").trim().toLowerCase();
 		for (const acc of accounts) {
 			if (isPages) {
 				const found = await this.findPagesProject(acc.id, scriptName, hostname, cfHeaders);
 				if (found) return acc.id;
-			} else if (scriptName) {
-				try {
-					const sRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/workers/scripts/${scriptName}/settings`, { headers: cfHeaders });
-					if (sRes.ok) return acc.id;
-				} catch (e) { }
+			} else {
+				if (scriptName) {
+					try {
+						const sRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/workers/scripts/${scriptName}/settings`, { headers: cfHeaders });
+						if (sRes.ok) return acc.id;
+					} catch (e) { }
+				}
+				if (cleanHost && zeusIsCustomDomain(cleanHost)) {
+					try {
+						const dRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc.id}/workers/domains`, { headers: cfHeaders });
+						const dData = await dRes.json().catch(() => ({}));
+						if (dRes.ok && dData.success && Array.isArray(dData.result) && dData.result.some(d => d && d.enabled !== false && String(d.hostname || "").trim().toLowerCase() === cleanHost)) {
+							return acc.id;
+						}
+					} catch (e) { }
+				}
 			}
 		}
 		return accounts[0].id;
@@ -2898,9 +2931,12 @@ const Router = {
 					Authorization: "Bearer " + currentToken,
 					"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ZeusPanel/1.0",
 				};
-				const { isPages, scriptName, hostname } = this.detectPanelPlatform(env, url);
+				let { isPages, scriptName, hostname } = this.detectPanelPlatform(env, url);
 				if (!currentAccountId) {
 					currentAccountId = await this.resolveCloudflareAccount(env, scriptName, hostname, isPages, cfHeaders);
+				}
+				if (!isPages && !env.WORKER_NAME) {
+					scriptName = await this.resolveWorkerScriptName(currentAccountId, scriptName, hostname, cfHeaders);
 				}
 				const githubRes = await fetchWithFallback("Source.js?t=" + Date.now(), {
 					headers: {
@@ -2942,7 +2978,7 @@ const Router = {
 					await this.ensureAccountXhttpHubNamespace(currentAccountId, currentToken);
 					xhttpHubReady = true;
 				} catch (_) { }
-				const { bindings: newBindings, hadLocalDo } = zeusBuildWorkerBindings(bindingsData.result || [], currentToken, currentAccountId, xhttpHubReady);
+				const { bindings: newBindings, hadLocalDo } = zeusBuildWorkerBindings(bindingsData.result || [], currentToken, currentAccountId, xhttpHubReady, scriptName);
 				let existingMigrationTag = "";
 				try {
 					const setRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${scriptName}/settings`, { headers: cfHeaders });
@@ -3028,9 +3064,12 @@ const Router = {
 			if (!currentToken) return new Response(JSON.stringify({ error: "TOKEN_REQUIRED" }), { status: 400, headers: { "Content-Type": "application/json" } });
 			try {
 				const cfHeaders = { Authorization: "Bearer " + currentToken, "User-Agent": "Mozilla/5.0" };
-				const { isPages, scriptName, hostname } = this.detectPanelPlatform(env, url);
+				let { isPages, scriptName, hostname } = this.detectPanelPlatform(env, url);
 				if (!currentAccountId) {
 					currentAccountId = await this.resolveCloudflareAccount(env, scriptName, hostname, isPages, cfHeaders, "توکن نامعتبر است.");
+				}
+				if (!isPages && !env.WORKER_NAME) {
+					scriptName = await this.resolveWorkerScriptName(currentAccountId, scriptName, hostname, cfHeaders);
 				}
 				await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('cf_token', ?)").bind(currentToken).run();
 				const targetRegion = (body.region || "smart").trim().toLowerCase();
@@ -3076,7 +3115,7 @@ const Router = {
 				}
 				const bindingsRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${scriptName}/bindings`, { headers: cfHeaders });
 				const bindingsData = await bindingsRes.json().catch(() => ({}));
-				const { bindings: newBindings } = zeusBuildWorkerBindings(bindingsData.result || [], currentToken, currentAccountId, false);
+				const { bindings: newBindings } = zeusBuildWorkerBindings(bindingsData.result || [], currentToken, currentAccountId, false, scriptName);
 				const newFormData = new FormData();
 				let mainModuleName = "worker.js";
 				const contentType = contentRes.headers.get("content-type") || "";
@@ -3146,33 +3185,37 @@ const Router = {
 			}
 			try {
 				const cfHeaders = { Authorization: "Bearer " + currentToken, "User-Agent": "Mozilla/5.0" };
+				let resolvedScriptName = scriptName;
 				if (!currentAccountId) {
-					currentAccountId = await this.resolveCloudflareAccount(env, scriptName, hostname, isPages, cfHeaders, "توکن نامعتبر است.");
+					currentAccountId = await this.resolveCloudflareAccount(env, resolvedScriptName, hostname, isPages, cfHeaders, "توکن نامعتبر است.");
+				}
+				if (!isPages && !env.WORKER_NAME) {
+					resolvedScriptName = await this.resolveWorkerScriptName(currentAccountId, resolvedScriptName, hostname, cfHeaders);
 				}
 				await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('cf_token', ?)").bind(currentToken).run();
 				if (isPages) {
-					const foundProj = await this.findPagesProject(currentAccountId, scriptName, hostname, cfHeaders);
+					const foundProj = await this.findPagesProject(currentAccountId, resolvedScriptName, hostname, cfHeaders);
 					if (!foundProj) throw new Error("پروژه پیجز در کلودفلر یافت نشد.");
 					const ensured = await this.ensurePagesXhttpHubBinding(currentAccountId, foundProj.projectName, currentToken, cfHeaders, foundProj.result);
 					await this.deployPagesWorkerArtifact(currentAccountId, foundProj.projectName, currentToken, cfHeaders, null, ensured.result || foundProj.result);
 					return new Response(JSON.stringify({ success: true, hasXhttpDo: true }), { headers: { "Content-Type": "application/json" } });
 				}
 				await this.ensureAccountXhttpHubNamespace(currentAccountId, currentToken);
-				const contentRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${scriptName}`, { method: "GET", headers: cfHeaders });
+				const contentRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${resolvedScriptName}`, { method: "GET", headers: cfHeaders });
 				if (!contentRes.ok) {
 					const errText = await contentRes.text().catch(() => "");
 					throw new Error("خطا در دریافت اسکریپت فعلی ورکر: " + errText.substring(0, 150));
 				}
-				const bindingsRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${scriptName}/bindings`, { headers: cfHeaders });
+				const bindingsRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${resolvedScriptName}/bindings`, { headers: cfHeaders });
 				const bindingsData = await bindingsRes.json().catch(() => ({}));
-				const { bindings: newBindings, addedXhttpDo, hadLocalDo } = zeusBuildWorkerBindings(bindingsData.result || [], currentToken, currentAccountId, true);
+				const { bindings: newBindings, addedXhttpDo, hadLocalDo } = zeusBuildWorkerBindings(bindingsData.result || [], currentToken, currentAccountId, true, resolvedScriptName);
 				if (!addedXhttpDo && !hadLocalDo) {
 					return new Response(JSON.stringify({ success: true, hasXhttpDo: true }), { headers: { "Content-Type": "application/json" } });
 				}
 				let existingPlacement = null;
 				let existingMigrationTag = "";
 				try {
-					const setRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${scriptName}/settings`, { headers: cfHeaders });
+					const setRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${resolvedScriptName}/settings`, { headers: cfHeaders });
 					if (setRes.ok) {
 						const setData = await setRes.json().catch(() => ({}));
 						const p = setData?.result?.placement;
@@ -3212,7 +3255,7 @@ const Router = {
 				}
 				if (existingPlacement) metadata.placement = existingPlacement;
 				await zeusPutWorkerWithMigrationRetry(
-					`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${scriptName}`,
+					`https://api.cloudflare.com/client/v4/accounts/${currentAccountId}/workers/scripts/${resolvedScriptName}`,
 					cfHeaders,
 					metadata,
 					(metaObj) => {
@@ -5012,10 +5055,11 @@ function zeusEnsureHttp443Port(rawPort, rawTls, transportsCsv) {
 	if (!parts.includes("443")) parts.unshift("443");
 	return { port: parts.join(","), tls: "on" };
 }
-function zeusBuildWorkerBindings(rawBindings, currentToken, currentAccountId, ensureXhttpDo = false) {
+function zeusBuildWorkerBindings(rawBindings, currentToken, currentAccountId, ensureXhttpDo = false, resolvedScriptName = "") {
 	const newBindings = [];
 	let hasHubDo = false;
 	let hadLocalDo = false;
+	let hasWorkerName = false;
 	for (const b of rawBindings || []) {
 		if (b.name === "CF_API_TOKEN" || b.name === "CF_ACCOUNT_ID") continue;
 		if (b.type === "d1") {
@@ -5023,6 +5067,7 @@ function zeusBuildWorkerBindings(rawBindings, currentToken, currentAccountId, en
 		} else if (b.type === "kv_namespace") {
 			newBindings.push({ type: "kv_namespace", name: b.name, namespace_id: b.namespace_id || b.id });
 		} else if (b.type === "plain_text") {
+			if (b.name === "WORKER_NAME") hasWorkerName = true;
 			newBindings.push({ type: "plain_text", name: b.name, text: b.text || "" });
 		} else if (b.type === "durable_object_namespace") {
 			if (b.name === "ZEUS_XHTTP_DO") {
@@ -5042,6 +5087,9 @@ function zeusBuildWorkerBindings(rawBindings, currentToken, currentAccountId, en
 		} else if (b.type !== "secret_text") {
 			newBindings.push(b);
 		}
+	}
+	if (!hasWorkerName && resolvedScriptName) {
+		newBindings.push({ type: "plain_text", name: "WORKER_NAME", text: String(resolvedScriptName).trim() });
 	}
 	const addedXhttpDo = ensureXhttpDo && !hasHubDo;
 	if (addedXhttpDo) {
@@ -5119,12 +5167,17 @@ function zeusXhttpDoLocationOpt(request) {
 	return { locationHint: hint };
 }
 function zeusHttpTransportMatch(request, pathname) {
-	const m = /^\/stream\/PANEL_ZEUS\/([0-9a-fA-F]{12})\/(xhttp|grpc)(\/loc-\d+)?(?:\/([A-Za-z0-9_-]{1,128})(?:\/(\d{1,12}))?)?\/?$/.exec(pathname);
+	let cleanPath = String(pathname || "");
+	if (cleanPath.includes("%2F") || cleanPath.includes("%2f")) {
+		cleanPath = cleanPath.replace(/%2[fF]/g, "/");
+	}
+	cleanPath = cleanPath.replace(/\/{2,}/g, "/");
+	const m = /^\/stream\/PANEL_ZEUS\/([0-9a-fA-F]{12})\/(xhttp|grpc)(\/loc-\d+)?(?:\/([A-Za-z0-9_-]{1,128})(?:\/(\d{1,12}))?)?\/?$/.exec(cleanPath);
 	if (!m) return null;
 	const userSuffix = m[1], kind = m[2], locPart = m[3] || "", seg1 = m[4] || "", seg2 = m[5] || "";
 	const basePath = `/stream/PANEL_ZEUS/${userSuffix}/${kind}${locPart}`;
 	if (kind === "grpc") {
-		if (request.method !== "POST" || seg1 !== "Tun" || seg2) return null;
+		if (request.method !== "POST" || (seg1 !== "Tun" && seg1 !== "TunMulti") || seg2) return null;
 		return { kind: "grpc", mode: "grpc", userSuffix, basePath };
 	}
 	if (request.method === "GET" && seg1 && !seg2) {
@@ -9962,7 +10015,7 @@ const HTML_TEMPLATES = {
 			</div>
 		</div>
 	</div>
-	<div id="card-do-usage" title="هر دو مورد سهمیه روزانه رایگان کلودفلر هستند (۱۰۰ هزار ریکوئست یا ۱۳ هزار GB·s مدت؛ روی دامنه شخصی حالت stream-one بدون مصرف DO فعال است)" class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-cyan-400 dark:hover:border-cyan-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
+	<div id="card-do-usage" title="هر دو مورد سهمیه روزانه رایگان کلودفلر هستند (۱۰۰ هزار ریکوئست یا ۱۳ هزار GB·s مدت؛ روی دامنه شخصی بدون محدودیت مصرف است)" class="bg-white dark:bg-amoled-card border border-gray-200 dark:border-amoled-border rounded-md p-2.5 shadow-sm flex flex-col justify-center gap-1 hover:shadow-md hover:border-cyan-400 dark:hover:border-cyan-500/50 transition duration-300 relative overflow-hidden group min-h-[64px]">
 		<div id="do-card-glow" class="absolute -right-4 -bottom-4 w-16 h-16 bg-cyan-500/10 rounded-full blur-xl group-hover:scale-150 transition duration-500"></div>
 		<div class="flex items-center justify-between relative z-10">
 			<span class="text-[11px] sm:text-xs font-semibold text-gray-500 dark:text-zinc-400 whitespace-nowrap">سهمیه روزانه DO <span id="do-card-mode-tag" class="text-[8.5px] sm:text-[9px] text-cyan-600 dark:text-cyan-400 font-bold" dir="ltr">(XHTTP)</span></span>
@@ -9987,10 +10040,12 @@ const HTML_TEMPLATES = {
 					<span class="text-[8.5px] sm:text-[9px] font-medium text-gray-500 dark:text-zinc-400 mt-1 whitespace-nowrap">ریکوئست</span>
 				</div>
 			</div>
-			<div class="relative w-full bg-gray-300 dark:bg-zinc-800 rounded-full h-1.5 shadow-inner flex items-center">
+			<div class="relative w-full bg-gray-300 dark:bg-zinc-800 rounded-full h-1.5 shadow-inner">
 				<div id="stat-do-progress" class="bg-cyan-500 h-1.5 rounded-full transition-all duration-500" style="width: 0%"></div>
-				<span id="do-infinity-bar-badge" class="hidden absolute inset-0 flex items-center justify-center pointer-events-none">
-					<span class="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full bg-amber-950/90 border border-amber-400/80 text-amber-300 text-[9px] font-black leading-none shadow-sm">∞</span>
+				<span id="do-infinity-bar-badge" class="hidden absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 pointer-events-none">
+					<span class="inline-flex items-center justify-center px-1.5 h-[14px] rounded-full bg-amber-950/95 border border-amber-400/90 text-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.45)]">
+						<svg class="w-3 h-3 block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"></path></svg>
+					</span>
 				</span>
 			</div>
 		</div>
@@ -17726,8 +17781,8 @@ window.syncDoQuotaCardTheme = function(doDuration = 0, doRequests = 0) {
 		if (doIconBox) doIconBox.className = "p-1 bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/35 rounded-md flex-shrink-0";
 		if (doIconSvg) doIconSvg.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"></path>';
 		if (doModeTag) {
-			doModeTag.innerText = '(stream-one ∞)';
-			doModeTag.className = "text-[8.5px] sm:text-[9px] text-amber-600 dark:text-amber-400 font-black";
+			doModeTag.innerText = '';
+			doModeTag.className = "hidden";
 		}
 		if (doDurEl) { doDurEl.innerText = '∞'; doDurEl.className = "text-sm font-black text-amber-600 dark:text-amber-400 transition-all leading-none"; }
 		if (doReqEl) { doReqEl.innerText = '∞'; doReqEl.className = "text-sm font-black text-amber-600 dark:text-amber-400 transition-all leading-none"; }
