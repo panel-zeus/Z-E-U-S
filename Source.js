@@ -9999,15 +9999,15 @@ const HTML_TEMPLATES = {
 			</div>
 		</div>
 		<div class="relative z-10 min-w-0 flex-1 w-full mt-1">
-			<div class="grid grid-cols-2 gap-2 w-full">
-				<div class="flex flex-col items-start justify-center">
+			<div class="grid grid-cols-2 w-full">
+				<div class="flex flex-col items-start justify-center pl-2 sm:pl-2.5 min-w-0">
 					<div class="flex items-baseline gap-1">
 						<span class="text-sm font-black text-purple-600 dark:text-purple-400 transition-all leading-none" id="stat-d1-writes">0</span>
 						<span class="text-[9px] font-bold text-gray-400 leading-none">/ 100k</span>
 					</div>
 					<span class="text-[9px] font-medium text-gray-500 dark:text-zinc-400 mt-1">نوشتن</span>
 				</div>
-				<div class="flex flex-col items-end justify-center border-r border-gray-100 dark:border-amoled-border pr-2">
+				<div class="flex flex-col items-end justify-center border-r border-gray-100 dark:border-amoled-border pr-2 sm:pr-2.5 min-w-0">
 					<div class="flex items-baseline gap-1">
 						<span class="text-sm font-black text-purple-600 dark:text-purple-400 transition-all leading-none" id="stat-d1-reads">0</span>
 						<span class="text-[9px] font-bold text-gray-400 leading-none">/ 5M</span>
@@ -10026,15 +10026,15 @@ const HTML_TEMPLATES = {
 			</div>
 		</div>
 		<div class="relative z-10 min-w-0 flex-1 w-full mt-1">
-			<div class="grid grid-cols-2 gap-1.5 sm:gap-2 w-full mb-1.5">
-				<div class="flex flex-col items-start justify-center min-w-0">
+			<div class="grid grid-cols-2 w-full mb-1.5">
+				<div class="flex flex-col items-start justify-center pl-2 sm:pl-2.5 min-w-0">
 					<div class="flex items-baseline gap-1 whitespace-nowrap">
 						<span class="text-sm font-black text-cyan-600 dark:text-cyan-400 transition-all leading-none" id="stat-do-duration">0</span>
 						<span id="stat-do-duration-limit" class="text-[9px] font-bold text-gray-400 leading-none">/ 13k</span>
 					</div>
 					<span class="text-[8.5px] sm:text-[9px] font-medium text-gray-500 dark:text-zinc-400 mt-1 whitespace-nowrap">مدت (<span dir="ltr">GB·s</span>)</span>
 				</div>
-				<div class="flex flex-col items-end justify-center border-r border-gray-100 dark:border-amoled-border pr-1.5 sm:pr-2 min-w-0">
+				<div class="flex flex-col items-end justify-center border-r border-gray-100 dark:border-amoled-border pr-2 sm:pr-2.5 min-w-0">
 					<div class="flex items-baseline gap-1 whitespace-nowrap">
 						<span class="text-sm font-black text-cyan-600 dark:text-cyan-400 transition-all leading-none" id="stat-do-requests">0</span>
 						<span id="stat-do-requests-limit" class="text-[9px] font-bold text-gray-400 leading-none">/ 100k</span>
