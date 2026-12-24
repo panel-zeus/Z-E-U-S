@@ -6,7 +6,7 @@
 <div align="center">
  
 # ⚡ ZEUS PANEL
-[![Version](https://img.shields.io/badge/Version-v2.5.1-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
+[![Version](https://img.shields.io/badge/Version-v2.5.2-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
 [![Platform](https://img.shields.io/badge/Platform-Cloudflare%20Workers%20%26%20Pages-f38020.svg?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![License](https://img.shields.io/badge/License-Proprietary%20(Non--Commercial)-red.svg?style=for-the-badge)](https://github.com/panel-zeus/Z-E-U-S/blob/main/LICENSE)
 [![Telegram](https://img.shields.io/badge/Community-PANEL__ZEUS-2CA5E0.svg?style=for-the-badge&logo=telegram)](https://t.me/PANEL_ZEUS)
@@ -85,7 +85,9 @@
 ### 🚀 Protocols & Core Routing
 * 📡 **Triple-Protocol & Multi-Transport Engine:** Simultaneous or selective configuration generation for **VLESS**, **Trojan**, and **Shadowsocks** (`v2ray-plugin` over WebSocket, `aes-256-gcm`) across **WebSocket**, **XHTTP**, and **gRPC** transports.
 
-* ⚡ **Serverless XHTTP & Smart gRPC:** Built-in **XHTTP** support on both `workers.dev` and `pages.dev` (plus Custom Domains) over `443 TLS`, alongside Smart **gRPC** gated automatically to Custom Domains.
+* ⚡ **Serverless XHTTP, ALPN Control & Smart gRPC:** Stable **XHTTP** support on `workers.dev`, `pages.dev`, and Custom Domains (with automatic mode detection and unlimited DO indicator on Custom Domains), flexible **ALPN** & **gRPC** controls, and automatic conflict prevention.
+
+* 🏎️ **Faster Browsing & Video Streaming:** Eliminates initial loading pauses across websites, social apps, and video streams under concurrent connections.
 
 * ✈️ **Cloudflare-Native Telegram WebProxy:** Zero-VPS serverless Telegram WebProxy running directly on Cloudflare Workers (with automatic `pages.dev` compatibility warnings), featuring custom Secrets, live traffic (GB) and request tracking, active session counter, and direct `t.me/webproxy` connection links.
 
@@ -104,13 +106,13 @@
 
 * 🇮🇷 **ISP-Optimized Presets:** One-click fragmentation presets tailored for Iranian network operators (MCI, Irancell, Rightel, TCI, and low-latency Gaming mode).
 
-* 🎭 **Patterniha & Multi-`dialMode` Integration:** Full support for multi-select `dialMode` (`Decoy222`, `oob.0`, `oob.0,0`, `ttl.10`) with automatic Cloudflare IPv6 pairs for `oob`, smart IP–SNI pairing (`188.114.99.0` scoped cleanly to `chatgpt.com`), automatic Clean IP restoration when disabled, plus advanced JSON fragmentation (`fm`), Custom Cipher Suites (`cs`), and TLS Masking (`mask`) compatibility guards.
+* 🎭 **Patterniha & Multi-`dialMode` Integration:** Multi-select `dialMode` with automatic Cloudflare IPv6 pairing, dedicated IPv6 stability booster, updated one-click Patterniha presets, automatic Clean IP restoration when disabled, and compatibility guards for advanced settings.
 
-* 📱 **ArasClient, PattN & Multi-Client Delivery:** Dynamic latest-release resolver for **ArasClient** (universal APK), **PattNG**, **PattN**, Hiddify, Karing, and FlClash, alongside unified config naming (`ZEUS | <Flag> | <User> | <Proto> | <Transport> | <Port>`) and plain-text/standard/compact subscription feeds (`?client=standard`, `?profile=compact`).
+* 📱 **ArasClient, PattN & Multi-Client Delivery:** Dynamic latest-release resolver for **ArasClient** (universal APK), **PattNG**, **PattN**, Hiddify, Karing, and FlClash, alongside unified config naming and plain-text/standard/compact subscription feeds.
 
-* 🕵️ **ClientHello Fingerprint Simulator:** Spoofs TLS browser signatures (Chrome, Safari, iOS, Android, Edge) to blend into regular web traffic.
+* 🕵️ **ClientHello Fingerprint Simulator:** Spoofs TLS browser signatures to blend into regular web traffic.
 
-* 🧠 **AI Sanction Bypass & Content Blocker:** Direct routing to unblock restricted AI platforms (Gemini, ChatGPT, Claude), combined with DoH-based ad and NSFW/adult content blocking.
+* 🛡️ **Custom Camouflage & Upgraded Blocker:** Set a custom camouflage website for your Worker root URL, bypass AI restrictions (Gemini, ChatGPT, Claude), and block ads and NSFW content reliably across all subscription formats including Clash YAML.
 
 ### 👥 User Management & Quota Enforcement
 * ⚖️ **Granular Limits:** Enforce strict thresholds on Traffic Volume (GB), Time Expiration (Days), Total Requests, and Concurrent Devices (IP Limit).
@@ -137,7 +139,7 @@
 * 🔄 **Zero-Downtime OTA Updates & Backup:** In-panel edge updates directly from the official repository without data loss, plus full JSON export/import for D1 database.
 
 ### 📱 Modern AMOLED UI/UX
-* 🌙 **Multiple Themes:** Clean, mobile-first Tailwind CSS interface supporting AMOLED Dark Mode, Light Mode, and Grayscale mode.
+* 🌙 **3-Mode Theme Switcher (Light, Dark & AMOLED):** Clean, mobile-first interface featuring a 3-state header theme toggle with a new Deep AMOLED Dark mode.
 
 * 🌊 **3D Interactive Waves & GFX Switch:** Smooth Three.js waves background with an in-panel toggle to disable animations for reduced battery and CPU usage.
 
