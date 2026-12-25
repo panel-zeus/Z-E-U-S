@@ -1826,7 +1826,7 @@ const _Z_BRAND_REF = {
 	l2: [50,57,52,56,51,50,2,5,30,20,56,58,39,56,57,50,57,35,127,58,101,126,126,108]
 };
 let _zSeedDelta = null;
-const _Z_EDGE_PROFILE_SEED = 1706844246;
+const _Z_EDGE_PROFILE_SEED = 3110269492;
 function _zComputeLayoutHash() {
 	const gh = _zDec(_Z_BRAND_REF.gh, 53);
 	const tc = _zDec(_Z_BRAND_REF.tc, 42);
@@ -8413,25 +8413,25 @@ const COMMON_HEAD = `
 		--zp-sig: "252";
 		--z-bg: 8 9 12;
 		--z-card: 17 19 24;
-		--z-input: 26 29 36;
-		--z-border: 64 74 94;
+		--z-input: 24 27 34;
+		--z-border: 34 40 54;
 	}
 	html.dark.theme-amoled {
 		--z-bg: 0 0 0;
-		--z-card: 4 5 8;
+		--z-card: 6 7 11;
 		--z-input: 10 12 18;
-		--z-border: 46 54 72;
+		--z-border: 22 27 38;
 	}
 	html.dark.theme-amoled body {
 		background-color: #000000 !important;
 	}
 	html.dark.theme-amoled header {
-		background-color: rgba(4, 5, 8, 0.94) !important;
-		border-color: #2e3648 !important;
+		background-color: rgba(6, 7, 11, 0.94) !important;
+		border-color: #161b26 !important;
 	}
 	html.dark.theme-amoled [class*="dark:bg-[#15181e]"]:not(.is-pill-active):not(.border-cyan-500):not(.border-purple-500):not(.border-green-500):not(.border-orange-500):not(.border-amber-500):not(.border-blue-500),
 	html.dark.theme-amoled [class*="dark:bg-[#0b1222]"]:not(.is-pill-active):not(.border-cyan-500):not(.border-purple-500) {
-		background-color: #050609 !important;
+		background-color: #06070b !important;
 	}
 	html.dark.theme-amoled [class*="dark:bg-[#121c35]"]:not(.is-pill-active):not([type="checkbox"]),
 	html.dark.theme-amoled [class*="dark:bg-zinc-900"]:not(.is-pill-active):not([type="checkbox"]),
@@ -8439,7 +8439,31 @@ const COMMON_HEAD = `
 		background-color: #0a0c12 !important;
 	}
 	html.dark.theme-amoled [class*="dark:border-[#1e3a5f]"]:not(.is-pill-active) {
-		border-color: #2e3648 !important;
+		border-color: #161b26 !important;
+	}
+	html.dark :is(div, label, tr[data-username])[class*="border-amoled-border"][class*="shadow-sm"]:not([class*="shadow-["]),
+	html.dark :is(div, a)[class*="border-amoled-border"][class*="shadow-md"]:not([class*="shadow-["]) {
+		box-shadow: 0 10px 24px -4px rgba(0, 0, 0, 0.94), 0 4px 10px -2px rgba(0, 0, 0, 0.82), 0 0 12px -4px rgba(15, 23, 42, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+	}
+	html.dark :is(div, a)[class*="border-amoled-border"][class*="shadow-xl"]:not([class*="shadow-["]),
+	html.dark :is(div, a)[class*="border-amoled-border"][class*="shadow-2xl"]:not([class*="shadow-["]),
+	html.dark #stats-accordion-wrapper div[class*="hover:shadow-md"]:not([class*="shadow-["]):hover {
+		box-shadow: 0 14px 30px -5px rgba(0, 0, 0, 0.96), 0 5px 14px -2px rgba(0, 0, 0, 0.84), 0 0 16px -3px rgba(15, 23, 42, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+	}
+	html.dark.theme-amoled :is(div, label, tr[data-username])[class*="border-amoled-border"][class*="shadow-sm"]:not([class*="shadow-["]),
+	html.dark.theme-amoled :is(div, a)[class*="border-amoled-border"][class*="shadow-md"]:not([class*="shadow-["]) {
+		box-shadow: 0 8px 20px -5px rgba(0, 0, 0, 0.95), 0 3px 12px -2px rgba(24, 32, 48, 0.36), 0 0 10px -4px rgba(71, 85, 105, 0.14), inset 0 1px 0 rgba(148, 163, 184, 0.038);
+	}
+	html.dark.theme-amoled :is(div, a)[class*="border-amoled-border"][class*="shadow-xl"]:not([class*="shadow-["]),
+	html.dark.theme-amoled :is(div, a)[class*="border-amoled-border"][class*="shadow-2xl"]:not([class*="shadow-["]),
+	html.dark.theme-amoled #stats-accordion-wrapper div[class*="hover:shadow-md"]:not([class*="shadow-["]):hover {
+		box-shadow: 0 12px 26px -5px rgba(0, 0, 0, 0.98), 0 4px 16px -2px rgba(24, 32, 48, 0.45), 0 0 14px -3px rgba(71, 85, 105, 0.20), inset 0 1px 0 rgba(148, 163, 184, 0.055);
+	}
+	html.dark #users-table-container tr.drop-shadow-sm {
+		--tw-drop-shadow: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.82)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.65));
+	}
+	html.dark.theme-amoled #users-table-container tr.drop-shadow-sm {
+		--tw-drop-shadow: drop-shadow(0 5px 10px rgba(24, 32, 48, 0.38));
 	}
 	html.dark [id$="-modal"].fixed.inset-0 {
 		background-color: rgba(0, 0, 0, 0.72);
@@ -8448,11 +8472,17 @@ const COMMON_HEAD = `
 		box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.86);
 	}
 	html.dark [id$="-modal"] > div[class*="border-amoled-border"] {
-		border-color: rgb(75 86 110);
+		border-color: rgb(62 72 94);
+	}
+	html.dark [id$="-modal"] [class*="border-amoled-border"] {
+		border-color: rgb(44 52 68);
 	}
 	html.dark.theme-amoled [id$="-modal"] > div[class*="border-amoled-border"] {
-		border-color: rgb(56 66 88);
+		border-color: rgb(46 54 72);
 		box-shadow: 0 22px 52px -10px rgba(0, 0, 0, 0.94);
+	}
+	html.dark.theme-amoled [id$="-modal"] [class*="border-amoled-border"] {
+		border-color: rgb(32 38 52);
 	}
 	html:not(.dark) .zeus-t-icon-light { display: block; }
 	html:not(.dark) .zeus-t-icon-dark,
@@ -10667,7 +10697,7 @@ const HTML_TEMPLATES = {
 				<h3 class="font-black text-base sm:text-lg text-gray-900 dark:text-white mb-2 md:mb-4">اطلاعیه مهم امنیتی و وضعیت پروژه</h3>
 			</div>
 			<div class="hidden md:flex flex-col gap-2 w-full mt-auto">
-				<button onclick="downloadZeusSource()" class="w-full py-2 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-900/40 dark:hover:text-blue-300 font-bold rounded-xl text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5 cursor-pointer">
+				<button onclick="downloadZeusSource(this)" class="w-full py-2 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-900/40 dark:hover:text-blue-300 font-bold rounded-xl text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5 cursor-pointer">
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
 					دریافت سورس‌کد
 				</button>
@@ -10681,23 +10711,23 @@ const HTML_TEMPLATES = {
 			</div>
 		</div>
 		<div class="flex-1 min-w-0 flex flex-col justify-between">
-			<div class="text-xs text-gray-600 dark:text-gray-300 mb-4 md:mb-0 leading-relaxed font-medium text-justify space-y-2.5">
+			<div class="text-xs text-gray-600 dark:text-gray-300 mb-4 md:mb-0 leading-relaxed font-medium text-right space-y-2.5">
 				<p>
-					همراهان گرامی؛ با وجود مسدود شدن مکرر مخازن گیت‌هاب زئوس بر اثر گزارش‌های کذب و مغرضانه <strong>فروشندگان کانفیگ</strong>، ما مخزن جدیدی را برای دسترسی شما ایجاد کرده‌ایم؛ هرچند متاسفانه احتمال مسدود شدن مجدد آن همچنان وجود دارد.
+					همراهان گرامی، با وجود ریپورت و مسدود شدن مکرر مخازن گیت‌هاب زئوس از سوی <strong>فروشندگان کانفیگ</strong>، مخزن جدید را برای دسترسی شما ساخته‌ایم؛ هرچند هنوز احتمال مسدود شدن دوباره آن وجود دارد.
 				</p>
 				<p>
-					این افراد سودجو با انتشار شایعات بی‌اساس مبنی بر ناامن بودن پنل، در تلاشند تا این پروژه کاملاً رایگان را تخریب کنند و منافع مالی خود را نجات دهند. اما ما تسلیم این کارشکنی‌ها نخواهیم شد.
+					این افراد برای حفظ فروش خود، شایعه ناامن بودن پنل را پخش می‌کنند تا این پروژه رایگان را خراب کنند؛ اما ما کوتاه نمی‌آییم.
 				</p>
 				<p>
-					پروژه زئوس همواره بر پایه شفافیت مطلق بنا شده است. سورس‌کد کامل در اختیار شماست تا بتوانید مستقلاً و حتی به کمک ابزارهای هوش مصنوعی آن را بررسی کرده و از سلامت و امنیت قطعی پروژه اطمینان حاصل کنید.
+					برای شفافیت کامل، سورس‌کد زئوس در اختیار شماست تا خودتان یا با کمک هوش مصنوعی آن را بررسی کنید و از امنیتش مطمئن شوید.
 				</p>
 				<p class="text-amber-600 dark:text-amber-400 font-bold text-center mt-2 border-t border-gray-100 dark:border-amoled-border/50 pt-2.5">
-					ادامه این مسیر پرفراز و نشیب و مقابله با این تخریب‌های سازمان‌یافته، بدون همراهی شما دشوار است. حمایت‌های شما، تنها پشتوانه ما برای زنده نگه داشتن زئوس است.
+					ادامه این مسیر و ایستادگی مقابل این تخریب‌ها بدون همراهی شما سخت است؛ حمایت‌های شما تنها پشتوانه ما برای زنده نگه داشتن زئوس است.
 				</p>
 			</div>
 			<div class="flex md:hidden flex-col gap-2 mt-auto">
 				<div class="flex flex-col sm:flex-row gap-2 w-full">
-					<button onclick="downloadZeusSource()" class="flex-1 py-2 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-900/40 dark:hover:text-blue-300 font-bold rounded-xl text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5">
+					<button onclick="downloadZeusSource(this)" class="flex-1 py-2 bg-transparent border-2 border-blue-600 text-blue-700 hover:bg-blue-900/20 hover:text-blue-800 dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-900/40 dark:hover:text-blue-300 font-bold rounded-xl text-[11px] transition duration-300 shadow-sm flex items-center justify-center gap-1.5">
 						<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
 						دریافت سورس‌کد
 					</button>
@@ -17700,30 +17730,52 @@ function syncBodyModalScrollLock() {
 function toggleInfoModal(show) {
 	setModalState('info-modal', show);
 }
-function downloadZeusSource() {
-	const p1 = "https://aeq6hj1i43heizbdbt2xyqu3aufyl.1bwxwrj26kxbybdc0iplho2iqdt25shgo";
-	const p2 = ".workers.dev";
-	const p3 = "/Source.js";
-	const targetUrl = p1 + p2 + p3;
-	fetch(targetUrl)
-		.then(response => {
-			if (!response.ok) throw new Error('Network response was not ok');
-			return response.text();
-		})
-		.then(text => {
-			const blob = new Blob([text], { type: 'application/javascript' });
-			const downloadUrl = URL.createObjectURL(blob);
-			const hiddenLink = document.createElement('a');
-			hiddenLink.href = downloadUrl;
-			hiddenLink.download = 'Zeus-Source.js';
-			document.body.appendChild(hiddenLink);
-			hiddenLink.click();
-			document.body.removeChild(hiddenLink);
-			setTimeout(() => URL.revokeObjectURL(downloadUrl), 100);
-		})
-		.catch(error => {
-			alert('❌ خطا در دانلود سورس‌کد!');
-		});
+async function downloadZeusSource(triggerBtn) {
+	const btn = triggerBtn || null;
+	const origHtml = btn ? btn.innerHTML : '';
+	if (btn) {
+		btn.disabled = true;
+		btn.innerText = '⏳ در حال دانلود از گیتهاب...';
+	}
+	const urls = [
+		'https://raw.githubusercontent.com/panel-zeus/Z-E-U-S/refs/heads/main/Source.js?t=' + Date.now(),
+		'https://cdn.jsdelivr.net/gh/panel-zeus/Z-E-U-S@main/Source.js?t=' + Date.now()
+	];
+	try {
+		const controller = typeof AbortController === 'function' ? new AbortController() : null;
+		const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+		let text = '';
+		try {
+			text = await Promise.any(urls.map(u =>
+				fetch(u, controller ? { signal: controller.signal } : {}).then(async r => {
+					if (!r.ok) throw new Error('HTTP ' + r.status);
+					const body = await r.text();
+					if (!body || !body.includes('CURRENT_VERSION')) throw new Error('Invalid source');
+					return body;
+				})
+			));
+		} finally {
+			if (timer !== null) clearTimeout(timer);
+		}
+		const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+		const downloadUrl = URL.createObjectURL(blob);
+		const hiddenLink = document.createElement('a');
+		hiddenLink.href = downloadUrl;
+		hiddenLink.download = 'Zeus-Source.txt';
+		document.body.appendChild(hiddenLink);
+		hiddenLink.click();
+		document.body.removeChild(hiddenLink);
+		setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+		if (typeof showToast === 'function') showToast('فایل سورس‌کد با موفقیت از گیتهاب دانلود شد.');
+	} catch (error) {
+		if (typeof showToast === 'function') showToast('خطا در دانلود سورس‌کد از گیتهاب!', 'error');
+		else alert('❌ خطا در دانلود سورس‌کد!');
+	} finally {
+		if (btn) {
+			btn.disabled = false;
+			btn.innerHTML = origHtml;
+		}
+	}
 }
 		function closeUsageWarning() { setModalState('usage-warning-modal', false); }
 		function openUsageWarning() { setModalState('usage-warning-modal', true); }
@@ -20103,13 +20155,13 @@ const WORKER_DONATE_URL = "https://si-491177.taile4bcbb.ts.net/donate";
 		}
 		.dark .glass {
 			background: rgba(14, 15, 19, 0.72);
-			border: 1px solid rgba(64, 74, 94, 0.82);
-			box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.65);
+			border: 1px solid rgba(34, 40, 54, 0.92);
+			box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.85), 0 0 16px -4px rgba(15, 23, 42, 0.45);
 		}
 		html.dark.theme-amoled .glass {
-			background: rgba(4, 5, 8, 0.92);
-			border: 1px solid rgba(48, 57, 76, 0.9);
-			box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.88);
+			background: rgba(6, 7, 11, 0.94);
+			border: 1px solid rgba(22, 27, 38, 0.96);
+			box-shadow: 0 22px 48px -10px rgba(0, 0, 0, 0.95), 0 0 16px -4px rgba(24, 32, 48, 0.36);
 		}
 		.zeus-flag, .fi {
 			display: inline-block;
