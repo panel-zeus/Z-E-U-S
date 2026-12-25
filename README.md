@@ -6,7 +6,7 @@
 <div align="center">
  
 # ⚡ ZEUS PANEL
-[![Version](https://img.shields.io/badge/Version-v2.5.2-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
+[![Version](https://img.shields.io/badge/Version-v2.5.3-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
 [![Platform](https://img.shields.io/badge/Platform-Cloudflare%20Workers%20%26%20Pages-f38020.svg?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![License](https://img.shields.io/badge/License-Proprietary%20(Non--Commercial)-red.svg?style=for-the-badge)](https://github.com/panel-zeus/Z-E-U-S/blob/main/LICENSE)
 [![Telegram](https://img.shields.io/badge/Community-PANEL__ZEUS-2CA5E0.svg?style=for-the-badge&logo=telegram)](https://t.me/PANEL_ZEUS)
@@ -131,6 +131,8 @@
 * 🗄 **D1 Database Daily Quota Guard:** Live monitoring of daily D1 writes (100k limit) and reads (5M limit) to prevent database lockouts.
 
 * ⚡ **Live Ping Diagnostics:** Integrated tool measuring real-time latency from user to Cloudflare, and from Cloudflare to the global web.
+
+* 🩺 **Panel Health Check (WS & XHTTP):** Separate WebSocket and XHTTP diagnostics in the Telegram Bot and MiniApp with speed benchmark and service reachability checks.
 
 * 🔍 **Built-in Scanners:** Multi-threaded local Clean IP scanner (with one-line Pydroid and CMD scripts) and VIP proxy repository scanner.
 

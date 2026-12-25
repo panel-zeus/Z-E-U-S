@@ -8,7 +8,7 @@
 <div align="center">
  
 # ⚡ پنل زئوس
-[![Version](https://img.shields.io/badge/Version-v2.5.2-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
+[![Version](https://img.shields.io/badge/Version-v2.5.3-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
 [![Platform](https://img.shields.io/badge/Platform-Cloudflare%20Workers%20%26%20Pages-f38020.svg?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![License](https://img.shields.io/badge/License-Proprietary%20(Non--Commercial)-red.svg?style=for-the-badge)](https://github.com/panel-zeus/Z-E-U-S/blob/main/LICENSE)
 [![Telegram](https://img.shields.io/badge/Community-PANEL__ZEUS-2CA5E0.svg?style=for-the-badge&logo=telegram)](https://t.me/PANEL_ZEUS)
@@ -133,6 +133,8 @@
 * 🗄 **مانیتورینگ سهمیه دیتابیس D1:** ردیابی سقف عملیات روزانه خواندن (۵M) و نوشتن (۱۰۰k) جهت جلوگیری از قطعی دیتابیس.
 
 * ⚡ **تست پینگ زنده:** ابزار سنجش تأخیر اتصال از کاربر تا کلودفلر و از کلودفلر تا اینترنت جهانی.
+
+* 🩺 **سنجش سلامت پنل (WS و XHTTP):** بررسی جداگانه سلامت وب‌سوکت و XHTTP در ربات و مینی‌اپ، همراه با تست سرعت و وضعیت دسترسی به سرویس‌ها.
 
 * 🔍 **اسکنرهای داخلی:** اسکنر محلی آی‌پی تمیز (با دستورات یک‌خطی Pydroid و CMD) و اسکنر پروکسی‌های VIP.
 
