@@ -8,7 +8,7 @@
 <div align="center">
  
 # ⚡ پنل زئوس
-[![Version](https://img.shields.io/badge/Version-v2.5.3-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
+[![Version](https://img.shields.io/badge/Version-v2.5.4-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
 [![Platform](https://img.shields.io/badge/Platform-Cloudflare%20Workers%20%26%20Pages-f38020.svg?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![License](https://img.shields.io/badge/License-Proprietary%20(Non--Commercial)-red.svg?style=for-the-badge)](https://github.com/panel-zeus/Z-E-U-S/blob/main/LICENSE)
 [![Telegram](https://img.shields.io/badge/Community-PANEL__ZEUS-2CA5E0.svg?style=for-the-badge&logo=telegram)](https://t.me/PANEL_ZEUS)
@@ -87,7 +87,7 @@
 ### 🚀 پروتکل‌ها و مسیریابی
 * 📡 **موتور ۳ پروتکل و ۳ بستر انتقال شبکه:** تولید همزمان یا مجزای کانفیگ‌های **VLESS**، **Trojan** و **Shadowsocks** (با `v2ray-plugin` و `aes-256-gcm`) روی بسترهای **WebSocket**، **XHTTP** و **gRPC**.
 
-* ⚡ **بسترهای XHTTP، تنظیمات ALPN و gRPC هوشمند:** پشتیبانی کامل و پایدار از **XHTTP** روی پورت ۴۴۳ TLS در Workers و Pages (با شناسایی خودکار حالت مناسب برای دامنه شخصی و نشانگر بی‌نهایت برای سهمیه DO)، انتخاب **ALPN** و **gRPC** و جلوگیری خودکار از تداخل تنظیمات.
+* ⚡ **بسترهای XHTTP، تنظیمات ALPN و gRPC هوشمند:** پشتیبانی کامل و پایدار از **XHTTP** روی پورت ۴۴۳ TLS در Workers و Pages (با شناسایی خودکار حالت مناسب برای دامنه شخصی و نشانگر بی‌نهایت برای سهمیه DO)، انتخاب **ALPN**، پشتیبانی از **gRPC** روی Cloudflare Worker دارای دامنه شخصی (همراه با تشخیص خودکار پیجز) و جلوگیری خودکار از تداخل تنظیمات.
 
 * 🏎️ **بهینه‌سازی سرعت وب‌گردی و پخش ویدئو:** رفع مکث اولیه در باز شدن سایت‌ها، شبکه‌های اجتماعی و پخش ویدئوها با کاهش تأخیر در اتصال‌های همزمان.
 

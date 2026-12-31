@@ -6,7 +6,7 @@
 <div align="center">
  
 # ⚡ ZEUS PANEL
-[![Version](https://img.shields.io/badge/Version-v2.5.3-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
+[![Version](https://img.shields.io/badge/Version-v2.5.4-blue.svg?style=for-the-badge&logo=cloudflare)](https://github.com/panel-zeus/Z-E-U-S)
 [![Platform](https://img.shields.io/badge/Platform-Cloudflare%20Workers%20%26%20Pages-f38020.svg?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![License](https://img.shields.io/badge/License-Proprietary%20(Non--Commercial)-red.svg?style=for-the-badge)](https://github.com/panel-zeus/Z-E-U-S/blob/main/LICENSE)
 [![Telegram](https://img.shields.io/badge/Community-PANEL__ZEUS-2CA5E0.svg?style=for-the-badge&logo=telegram)](https://t.me/PANEL_ZEUS)
@@ -85,7 +85,7 @@
 ### 🚀 Protocols & Core Routing
 * 📡 **Triple-Protocol & Multi-Transport Engine:** Simultaneous or selective configuration generation for **VLESS**, **Trojan**, and **Shadowsocks** (`v2ray-plugin` over WebSocket, `aes-256-gcm`) across **WebSocket**, **XHTTP**, and **gRPC** transports.
 
-* ⚡ **Serverless XHTTP, ALPN Control & Smart gRPC:** Stable **XHTTP** support on `workers.dev`, `pages.dev`, and Custom Domains (with automatic mode detection and unlimited DO indicator on Custom Domains), flexible **ALPN** & **gRPC** controls, and automatic conflict prevention.
+* ⚡ **Serverless XHTTP, ALPN Control & Smart gRPC:** Stable **XHTTP** support on `workers.dev`, `pages.dev`, and Custom Domains (with automatic mode detection and unlimited DO indicator on Custom Domains), flexible **ALPN** control, **gRPC** support on Cloudflare Workers with a Custom Domain (with automatic Pages detection), and automatic conflict prevention.
 
 * 🏎️ **Faster Browsing & Video Streaming:** Eliminates initial loading pauses across websites, social apps, and video streams under concurrent connections.
 

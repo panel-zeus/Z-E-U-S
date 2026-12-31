@@ -1,6 +1,12 @@
-VERSION=2.5.3
+VERSION=2.5.4
 <div class="text-center">
-    <style>@media (min-width: 768px) { #global-message-modal > div { max-width: 48rem !important; border-radius: 1rem !important; } }</style>
+    <style>
+        @media (min-width: 768px) { #global-message-modal > div { max-width: 48rem !important; border-radius: 1rem !important; } }
+        .zeus-msg-acc { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; }
+        .zeus-msg-acc:not(.is-open) { pointer-events: none; }
+        .zeus-msg-acc.is-open { grid-template-rows: 1fr; opacity: 1; }
+        .zeus-msg-acc-inner { min-height: 0; overflow: hidden; }
+    </style>
     
     <div class="flex items-center justify-center gap-2 mb-2.5 mt-0.5">
         <div class="relative inline-flex items-center justify-center flex-shrink-0">
@@ -9,7 +15,7 @@ VERSION=2.5.3
                 <svg class="w-3.5 h-3.5 drop-shadow-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
             </div>
         </div>
-        <h3 class="font-black text-sm text-gray-900 dark:text-white leading-none">نسخه 2.5.3 پنل منتشر شد</h3>
+        <h3 class="font-black text-sm text-gray-900 dark:text-white leading-none">نسخه 2.5.4 پنل منتشر شد</h3>
     </div>
     
     <div class="space-y-2">
@@ -17,14 +23,30 @@ VERSION=2.5.3
             <div class="group flex items-center gap-2 p-1.5 sm:p-2 bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-700/60 rounded-lg shadow-sm text-right cursor-default">
                 <div class="relative flex items-center justify-center w-6 h-6 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex-shrink-0">
                     <span class="absolute -inset-1 rounded-full bg-emerald-500/30 animate-ping opacity-75 group-hover:opacity-100 pointer-events-none"></span>
-                    <svg class="w-3.5 h-3.5 transition-transform duration-500 group-hover:scale-110 drop-shadow-[0_0_6px_rgba(16,185,129,0.8)] relative z-10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-                        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+                    <svg class="w-3.5 h-3.5 transition-transform duration-500 group-hover:scale-110 drop-shadow-[0_0_6px_rgba(16,185,129,0.8)] relative z-10" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                        <path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"></path>
+                        <path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"></path>
                     </svg>
                 </div>
                 <div class="min-w-0">
-                    <h4 class="font-black text-[10px] sm:text-[11px] text-emerald-900 dark:text-emerald-300">بهینه سازی وب‌گردی و ارتقای XHTTP</h4>
+                    <h4 class="font-black text-[10px] sm:text-[11px] text-emerald-900 dark:text-emerald-300">ساخت کاربر مبتدی و پیشرفته (جدید)</h4>
                     <p class="text-[8px] sm:text-[8.5px] text-emerald-700/85 dark:text-emerald-400/85 mt-0.5 leading-tight font-bold">
-                        حل مشکل مکث ویدئوها و سایت‌ها - تم جدید دارک AMOLED
+                        حالت مبتدی ساده + تست کوتاه تصویری برای بخش پیشرفته
+                    </p>
+                </div>
+            </div>
+
+            <div class="group flex items-center gap-2 p-1.5 sm:p-2 bg-amber-50/60 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800/60 rounded-lg shadow-sm text-right cursor-default">
+                <div class="relative flex items-center justify-center w-6 h-6 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex-shrink-0">
+                    <span class="absolute -inset-1 rounded-full bg-amber-500/30 animate-ping opacity-75 group-hover:opacity-100 pointer-events-none"></span>
+                    <svg class="w-3.5 h-3.5 transition-transform duration-500 group-hover:scale-110 drop-shadow-[0_0_6px_rgba(245,158,11,0.8)] relative z-10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                        <path d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <h4 class="font-black text-[10px] sm:text-[11px] text-amber-900 dark:text-amber-300">پیش‌فرض dialMode در پنل‌های پیجز</h4>
+                    <p class="text-[8px] sm:text-[8.5px] text-amber-700/80 dark:text-amber-400/85 mt-0.5 leading-tight font-bold">
+                        فعال‌سازی خودکار dialMode در حالت مبتدی و پیشرفته (pages.dev)
                     </p>
                 </div>
             </div>
@@ -41,22 +63,7 @@ VERSION=2.5.3
                 <div class="min-w-0">
                     <h4 class="font-black text-[10px] sm:text-[11px] text-cyan-900 dark:text-cyan-300">بستر انتقال XHTTP و gRPC</h4>
                     <p class="text-[8px] sm:text-[8.5px] text-cyan-700/85 dark:text-cyan-400/85 mt-0.5 leading-tight font-bold">
-                        پشتیبانی XHTTP روی Workers و Pages و قابلیت gRPC روی دامنه شخصی
-                    </p>
-                </div>
-            </div>
-
-            <div class="group flex items-center gap-2 p-1.5 sm:p-2 bg-amber-50/60 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800/60 rounded-lg shadow-sm text-right cursor-default">
-                <div class="relative flex items-center justify-center w-6 h-6 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex-shrink-0">
-                    <span class="absolute -inset-1 rounded-full bg-amber-500/30 animate-ping opacity-75 group-hover:opacity-100 pointer-events-none"></span>
-                    <svg class="w-3.5 h-3.5 transition-transform duration-500 group-hover:scale-110 drop-shadow-[0_0_6px_rgba(245,158,11,0.8)] relative z-10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-                        <path d="M13 10V3L4 14h7v7l9-11h-7z"></path>
-                    </svg>
-                </div>
-                <div class="min-w-0">
-                    <h4 class="font-black text-[10px] sm:text-[11px] text-amber-900 dark:text-amber-300">قابلیت بهینه‌ساز dialMode</h4>
-                    <p class="text-[8px] sm:text-[8.5px] text-amber-700/80 dark:text-amber-400/85 mt-0.5 leading-tight font-bold">
-                        اتصال پایدار روی پنل‌های پیجز (pages.dev) بدون نیاز به دامنه شخصی
+                        XHTTP روی ورکر و پیجز، gRPC روی ورکر با دامنه شخصی
                     </p>
                 </div>
             </div>
@@ -69,154 +76,202 @@ VERSION=2.5.3
                     </svg>
                 </div>
                 <div class="min-w-0">
-                    <h4 class="font-black text-[10px] sm:text-[11px] text-purple-900 dark:text-purple-300">قابلیت تغییر ریجن (لوکیشن) پنل</h4>
+                    <h4 class="font-black text-[10px] sm:text-[11px] text-purple-900 dark:text-purple-300">تغییر ریجن آکاردئونی و هوشمند</h4>
                     <p class="text-[8px] sm:text-[8.5px] text-purple-700/80 dark:text-purple-400/80 mt-0.5 leading-tight font-bold">
-                        تغییر ریجن کلودفلر و لوکیشن کانفیگ‌های مستقیم (🌐)
+                        آکاردئون کشوری منظم، همگام‌سازی و لوکیشن مستقیم
+                    </p>
+                </div>
+            </div>
+
+            <div class="group flex items-center gap-2 p-1.5 sm:p-2 bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/50 rounded-lg shadow-sm text-right cursor-default">
+                <div class="relative flex items-center justify-center w-6 h-6 rounded bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex-shrink-0">
+                    <span class="absolute -inset-1 rounded-full bg-indigo-500/30 animate-ping opacity-75 group-hover:opacity-100 pointer-events-none"></span>
+                    <svg class="w-3.5 h-3.5 transition-transform duration-500 group-hover:scale-110 drop-shadow-[0_0_6px_rgba(99,102,241,0.8)] relative z-10" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <h4 class="font-black text-[10px] sm:text-[11px] text-indigo-900 dark:text-indigo-300">تم پیش‌فرض AMOLED و انیمیشن نرم</h4>
+                    <p class="text-[8px] sm:text-[8.5px] text-indigo-700/85 dark:text-indigo-400/85 mt-0.5 leading-tight font-bold">
+                        انیمیشن تغییر تم، فینگرپرینت بهینه و ادبلاکر پیش‌فرض خاموش
+                    </p>
+                </div>
+            </div>
+
+            <div class="group flex items-center gap-2 p-1.5 sm:p-2 bg-sky-50/60 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-800/60 rounded-lg shadow-sm text-right cursor-default">
+                <div class="relative flex items-center justify-center w-6 h-6 rounded bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-400 flex-shrink-0">
+                    <span class="absolute -inset-1 rounded-full bg-sky-500/30 animate-ping opacity-75 group-hover:opacity-100 pointer-events-none"></span>
+                    <svg class="w-3.5 h-3.5 transition-transform duration-500 group-hover:scale-110 drop-shadow-[0_0_6px_rgba(14,165,233,0.8)] relative z-10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <h4 class="font-black text-[10px] sm:text-[11px] text-sky-900 dark:text-sky-300">تست سلامت دقیق‌تر و پایداری هسته</h4>
+                    <p class="text-[8px] sm:text-[8.5px] text-sky-700/85 dark:text-sky-400/85 mt-0.5 leading-tight font-bold">
+                        تفکیک تست WS و XHTTP، بهبود سرعت و رفع قطعی‌ها
                     </p>
                 </div>
             </div>
         </div>
 
-        <!-- Mobile / Android: Vertical separate client cards -->
+        <!-- Mobile / Android: Collapsible accordions for clients -->
         <div class="space-y-1.5 md:hidden">
-            <div class="p-2 bg-green-50/30 dark:bg-green-950/15 border border-green-200/80 dark:border-green-800/50 rounded-xl shadow-sm space-y-1.5">
-                <div class="flex items-center gap-2 p-1.5 bg-green-50/80 dark:bg-green-950/30 border border-green-100 dark:border-green-900/40 rounded-lg text-right">
-                    <div class="flex items-center justify-center w-6 h-6 rounded bg-green-100 dark:bg-green-900/50 text-green-600 dark:text-green-400 flex-shrink-0">
-                        <svg class="w-3.5 h-3.5 drop-shadow-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+            <div class="bg-green-50/30 dark:bg-green-950/15 border border-green-200/80 dark:border-green-800/50 rounded-xl shadow-sm overflow-hidden">
+                <button type="button" onclick="(function(b){var c=b.nextElementSibling,i=b.querySelector('[data-acc-icon]'),o=!c.classList.contains('is-open');c.classList.toggle('is-open',o);if(i)i.classList.toggle('rotate-180',o);})(this)" class="w-full flex items-center justify-between gap-2 p-2 bg-green-50/80 dark:bg-green-950/30 hover:bg-green-100/70 dark:hover:bg-green-900/35 text-right cursor-pointer transition-colors select-none">
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                        <div class="flex items-center justify-center w-6 h-6 rounded bg-green-100 dark:bg-green-900/50 text-green-600 dark:text-green-400 flex-shrink-0">
+                            <svg class="w-3.5 h-3.5 drop-shadow-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                        </div>
+                        <div class="min-w-0">
+                            <h4 class="font-black text-[10px] text-green-800 dark:text-green-300 truncate">کلاینت‌های پیشنهادی</h4>
+                            <p class="text-[8px] text-green-600 dark:text-green-400 leading-tight font-bold truncate">اندروید، ویندوز و آیفون (کلیک برای دانلود)</p>
+                        </div>
                     </div>
-                    <div class="flex-1">
-                        <h4 class="font-black text-[10px] text-green-800 dark:text-green-300">کلاینت‌های پیشنهادی</h4>
-                        <p class="text-[8px] text-green-600 dark:text-green-400 mt-0.5 leading-tight font-bold">
-                            بالاترین پایداری و سازگاری با قابلیت‌های پنل با نرم‌افزارهای زیر:
-                        </p>
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <span class="px-1.5 py-0.5 rounded-full bg-green-500/15 border border-green-500/35 text-green-700 dark:text-green-300 text-[8.5px] font-black whitespace-nowrap">۷ برنامه</span>
+                        <svg data-acc-icon class="w-3.5 h-3.5 text-green-600 dark:text-green-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path></svg>
                     </div>
-                </div>
+                </button>
+                <div class="zeus-msg-acc">
+                    <div class="zeus-msg-acc-inner">
+                        <div class="zeus-acc-body p-2 pt-1.5 border-t border-green-200/70 dark:border-green-800/50 space-y-1.5">
+                            <div class="grid grid-cols-2 gap-1.5">
+                                <a data-app-id="android-pattng" href="https://github.com/patterniha/PattNG/releases/latest" target="_blank" class="flex items-center justify-between px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-green-400 dark:hover:border-green-500/50 transition-all duration-300 shadow-sm group">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                                        <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-green-600 dark:text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
+                                        <div class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] sm:text-[10.5px] truncate">PattNG (اندروید)</div>
+                                    </div>
+                                    <div class="bg-green-50 dark:bg-green-950/30 text-green-600 dark:text-green-400 p-1 rounded group-hover:bg-green-100 dark:group-hover:bg-green-900/50 transition-colors flex-shrink-0">
+                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </div>
+                                </a>
 
-                <div class="grid grid-cols-2 gap-1.5">
-                    <a data-app-id="android-pattng" href="https://github.com/patterniha/PattNG/releases/latest" target="_blank" class="flex items-center justify-between px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-green-400 dark:hover:border-green-500/50 transition-all duration-300 shadow-sm group">
-                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                            <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-green-600 dark:text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
-                            <div class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] sm:text-[10.5px] truncate">PattNG (اندروید)</div>
-                        </div>
-                        <div class="bg-green-50 dark:bg-green-950/30 text-green-600 dark:text-green-400 p-1 rounded group-hover:bg-green-100 dark:group-hover:bg-green-900/50 transition-colors flex-shrink-0">
-                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </div>
-                    </a>
+                                <a data-app-id="android-arasclient" href="https://github.com/ArasTey/ArasClient/releases/latest" target="_blank" class="flex items-center justify-between px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-teal-400 dark:hover:border-teal-500/50 transition-all duration-300 shadow-sm group">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                                        <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-teal-600 dark:text-teal-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
+                                        <div class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] sm:text-[10.5px] truncate">ArasClient (اندروید)</div>
+                                    </div>
+                                    <div class="bg-teal-50 dark:bg-teal-950/30 text-teal-600 dark:text-teal-400 p-1 rounded group-hover:bg-teal-100 dark:group-hover:bg-teal-900/50 transition-colors flex-shrink-0">
+                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </div>
+                                </a>
 
-                    <a data-app-id="android-arasclient" href="https://github.com/ArasTey/ArasClient/releases/latest" target="_blank" class="flex items-center justify-between px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-teal-400 dark:hover:border-teal-500/50 transition-all duration-300 shadow-sm group">
-                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                            <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-teal-600 dark:text-teal-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
-                            <div class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] sm:text-[10.5px] truncate">ArasClient (اندروید)</div>
-                        </div>
-                        <div class="bg-teal-50 dark:bg-teal-950/30 text-teal-600 dark:text-teal-400 p-1 rounded group-hover:bg-teal-100 dark:group-hover:bg-teal-900/50 transition-colors flex-shrink-0">
-                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </div>
-                    </a>
+                                <a data-app-id="windows-pattn" href="https://github.com/patterniha/PattN/releases/latest/download/PattN-windows-64.zip" target="_blank" class="flex items-center justify-between px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-green-400 dark:hover:border-green-500/50 transition-all duration-300 shadow-sm group">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                                        <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-green-600 dark:text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
+                                        <div class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] sm:text-[10.5px] truncate">PattN (ویندوز)</div>
+                                    </div>
+                                    <div class="bg-green-50 dark:bg-green-950/30 text-green-600 dark:text-green-400 p-1 rounded group-hover:bg-green-100 dark:group-hover:bg-green-900/50 transition-colors flex-shrink-0">
+                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </div>
+                                </a>
 
-                    <a data-app-id="windows-pattn" href="https://github.com/patterniha/PattN/releases/latest/download/PattN-windows-64.zip" target="_blank" class="flex items-center justify-between px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-green-400 dark:hover:border-green-500/50 transition-all duration-300 shadow-sm group">
-                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                            <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-green-600 dark:text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
-                            <div class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] sm:text-[10.5px] truncate">PattN (ویندوز)</div>
-                        </div>
-                        <div class="bg-green-50 dark:bg-green-950/30 text-green-600 dark:text-green-400 p-1 rounded group-hover:bg-green-100 dark:group-hover:bg-green-900/50 transition-colors flex-shrink-0">
-                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </div>
-                    </a>
+                                <a data-app-id="windows-v2rayn" href="https://github.com/2dust/v2rayN/releases/latest/download/v2rayN-windows-64.zip" target="_blank" class="flex items-center justify-between px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-indigo-400 dark:hover:border-indigo-500/50 transition-all duration-300 shadow-sm group">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                                        <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-indigo-600 dark:text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
+                                        <div class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] sm:text-[10.5px] truncate">v2rayN (ویندوز)</div>
+                                    </div>
+                                    <div class="bg-indigo-50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 p-1 rounded group-hover:bg-indigo-100 dark:group-hover:bg-indigo-900/50 transition-colors flex-shrink-0">
+                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </div>
+                                </a>
+                            </div>
 
-                    <a data-app-id="windows-v2rayn" href="https://github.com/2dust/v2rayN/releases/latest/download/v2rayN-windows-64.zip" target="_blank" class="flex items-center justify-between px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-indigo-400 dark:hover:border-indigo-500/50 transition-all duration-300 shadow-sm group">
-                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                            <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-indigo-600 dark:text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
-                            <div class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] sm:text-[10.5px] truncate">v2rayN (ویندوز)</div>
+                            <div class="flex flex-col gap-1.5 px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg shadow-sm">
+                                <div class="flex items-center justify-between">
+                                    <div class="flex items-center gap-1.5">
+                                        <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-gray-700 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <rect x="3" y="7" width="18" height="10" rx="2" stroke-width="2"></rect>
+                                            <rect x="7" y="10" width="10" height="4" rx="1" stroke-width="2"></rect>
+                                        </svg>
+                                        <span class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] leading-tight">آیفون (iOS)</span>
+                                    </div>
+                                    <span class="text-[8px] text-gray-500 dark:text-zinc-400 font-bold">دریافت از اپ‌استور</span>
+                                </div>
+                                <div class="grid grid-cols-3 gap-1.5" dir="ltr">
+                                    <a data-app-id="ios-streisand" href="https://apps.apple.com/us/app/streisand/id6450534064" target="_blank" class="flex items-center justify-between px-2 py-1 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/35 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-500/40 rounded-md text-blue-700 dark:text-blue-300 font-black text-[8.5px] transition active:scale-95 shadow-sm">
+                                        <span class="truncate">Streisand</span>
+                                        <svg class="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </a>
+                                    <a data-app-id="ios-incy" href="https://apps.apple.com/us/app/incy/id6756943388" target="_blank" class="flex items-center justify-between px-2 py-1 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/35 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-500/40 rounded-md text-blue-700 dark:text-blue-300 font-black text-[8.5px] transition active:scale-95 shadow-sm">
+                                        <span class="truncate">INCY</span>
+                                        <svg class="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </a>
+                                    <a data-app-id="ios-happ" href="https://apps.apple.com/us/app/happ-proxy-utility/id6504287215" target="_blank" class="flex items-center justify-between px-2 py-1 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/35 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-500/40 rounded-md text-blue-700 dark:text-blue-300 font-black text-[8.5px] transition active:scale-95 shadow-sm">
+                                        <span class="truncate">happ</span>
+                                        <svg class="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </a>
+                                </div>
+                            </div>
                         </div>
-                        <div class="bg-indigo-50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 p-1 rounded group-hover:bg-indigo-100 dark:group-hover:bg-indigo-900/50 transition-colors flex-shrink-0">
-                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </div>
-                    </a>
-                </div>
-
-                <div class="flex flex-col gap-1.5 px-2 py-1.5 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg shadow-sm">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-1.5">
-                            <svg class="w-4 h-4 flex-shrink-0 drop-shadow-sm text-gray-700 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <rect x="3" y="7" width="18" height="10" rx="2" stroke-width="2"></rect>
-                                <rect x="7" y="10" width="10" height="4" rx="1" stroke-width="2"></rect>
-                            </svg>
-                            <span class="font-black text-gray-800 dark:text-zinc-200 text-[9.5px] leading-tight">آیفون (iOS)</span>
-                        </div>
-                        <span class="text-[8px] text-gray-500 dark:text-zinc-400 font-bold">دریافت از اپ‌استور</span>
-                    </div>
-                    <div class="grid grid-cols-3 gap-1.5" dir="ltr">
-                        <a data-app-id="ios-streisand" href="https://apps.apple.com/us/app/streisand/id6450534064" target="_blank" class="flex items-center justify-between px-2 py-1 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/35 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-500/40 rounded-md text-blue-700 dark:text-blue-300 font-black text-[8.5px] transition active:scale-95 shadow-sm">
-                            <span class="truncate">Streisand</span>
-                            <svg class="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </a>
-                        <a data-app-id="ios-incy" href="https://apps.apple.com/us/app/incy/id6756943388" target="_blank" class="flex items-center justify-between px-2 py-1 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/35 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-500/40 rounded-md text-blue-700 dark:text-blue-300 font-black text-[8.5px] transition active:scale-95 shadow-sm">
-                            <span class="truncate">INCY</span>
-                            <svg class="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </a>
-                        <a data-app-id="ios-happ" href="https://apps.apple.com/us/app/happ-proxy-utility/id6504287215" target="_blank" class="flex items-center justify-between px-2 py-1 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/35 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-500/40 rounded-md text-blue-700 dark:text-blue-300 font-black text-[8.5px] transition active:scale-95 shadow-sm">
-                            <span class="truncate">happ</span>
-                            <svg class="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </a>
                     </div>
                 </div>
             </div>
 
-            <div class="p-2 bg-pink-50/30 dark:bg-pink-950/15 border border-pink-200/80 dark:border-pink-800/50 rounded-xl shadow-sm space-y-1.5">
-                <div class="flex items-center gap-2 p-1.5 bg-white/80 dark:bg-zinc-800/50 border border-pink-100 dark:border-pink-900/40 rounded-lg text-right">
-                    <div class="flex items-center justify-center w-6 h-6 rounded bg-pink-100 dark:bg-pink-900/40 text-pink-600 dark:text-pink-400 flex-shrink-0">
-                        <svg class="w-3.5 h-3.5 drop-shadow-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
+            <div class="bg-pink-50/30 dark:bg-pink-950/15 border border-pink-200/80 dark:border-pink-800/50 rounded-xl shadow-sm overflow-hidden">
+                <button type="button" onclick="(function(b){var c=b.nextElementSibling,i=b.querySelector('[data-acc-icon]'),o=!c.classList.contains('is-open');c.classList.toggle('is-open',o);if(i)i.classList.toggle('rotate-180',o);})(this)" class="w-full flex items-center justify-between gap-2 p-2 bg-white/80 dark:bg-zinc-800/50 hover:bg-pink-50/80 dark:hover:bg-pink-950/30 text-right cursor-pointer transition-colors select-none">
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                        <div class="flex items-center justify-center w-6 h-6 rounded bg-pink-100 dark:bg-pink-900/40 text-pink-600 dark:text-pink-400 flex-shrink-0">
+                            <svg class="w-3.5 h-3.5 drop-shadow-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
+                        </div>
+                        <div class="min-w-0">
+                            <h4 class="font-black text-[10px] text-gray-800 dark:text-zinc-200 truncate">کلاینت‌های سازگار با فرمت YAML (کلش)</h4>
+                            <p class="text-[8px] text-gray-500 dark:text-zinc-400 leading-tight font-bold truncate">دانلود نرم‌افزارهای ساب کلش برای همه سیستم‌ها</p>
+                        </div>
                     </div>
-                    <div class="flex-1">
-                        <h4 class="font-black text-[10px] text-gray-800 dark:text-zinc-200">کلاینت‌های سازگار با فرمت YAML (کلش)</h4>
-                        <p class="text-[8px] text-gray-500 dark:text-zinc-400 mt-0.5 leading-tight font-bold">
-                            برای استفاده از لینک ساب YAML، نرم‌افزار مناسب را دانلود کنید.
-                        </p>
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <span class="px-1.5 py-0.5 rounded-full bg-pink-500/15 border border-pink-500/35 text-pink-700 dark:text-pink-300 text-[8.5px] font-black whitespace-nowrap">۳ برنامه</span>
+                        <svg data-acc-icon class="w-3.5 h-3.5 text-pink-600 dark:text-pink-400 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path></svg>
                     </div>
-                </div>
+                </button>
+                <div class="zeus-msg-acc">
+                    <div class="zeus-msg-acc-inner">
+                        <div class="zeus-acc-body p-2 pt-1.5 border-t border-pink-200/70 dark:border-pink-800/50">
+                            <div class="grid grid-cols-3 gap-1.5">
+                                <a data-app-id="android-bettbox" href="https://github.com/appshubcc/Bettbox/releases/latest" target="_blank" class="flex items-center justify-between px-1.5 py-1 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-pink-400 dark:hover:border-pink-500/50 transition-all duration-300 shadow-sm group">
+                                    <div class="flex items-center gap-1">
+                                        <svg class="w-4 h-4 drop-shadow-sm text-pink-600 dark:text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
+                                        <div class="text-right">
+                                            <div class="font-black text-gray-800 dark:text-zinc-200 text-[9px] truncate">Bettbox</div>
+                                            <div class="text-[7px] text-pink-600 dark:text-pink-500 font-bold mt-0.5">Android</div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-pink-50 dark:bg-pink-950/30 text-pink-600 dark:text-pink-400 p-1 rounded group-hover:bg-pink-100 dark:group-hover:bg-pink-900/50 transition-colors flex-shrink-0">
+                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </div>
+                                </a>
 
-                <div class="grid grid-cols-3 gap-1.5">
-                    <a data-app-id="android-bettbox" href="https://github.com/appshubcc/Bettbox/releases/latest" target="_blank" class="flex items-center justify-between px-1.5 py-1 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-pink-400 dark:hover:border-pink-500/50 transition-all duration-300 shadow-sm group">
-                        <div class="flex items-center gap-1">
-                            <svg class="w-4 h-4 drop-shadow-sm text-pink-600 dark:text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
-                            <div class="text-right">
-                                <div class="font-black text-gray-800 dark:text-zinc-200 text-[9px] truncate">Bettbox</div>
-                                <div class="text-[7px] text-pink-600 dark:text-pink-500 font-bold mt-0.5">Android</div>
+                                <a data-app-id="windows-clashverge" href="https://github.com/clash-verge-rev/clash-verge-rev/releases/latest" target="_blank" class="flex items-center justify-between px-1.5 py-1 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-pink-400 dark:hover:border-pink-500/50 transition-all duration-300 shadow-sm group">
+                                    <div class="flex items-center gap-1">
+                                        <svg class="w-4 h-4 drop-shadow-sm text-pink-600 dark:text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
+                                        <div class="text-right">
+                                            <div class="font-black text-gray-800 dark:text-zinc-200 text-[9px] truncate">Clash Verge</div>
+                                            <div class="text-[7px] text-pink-600 dark:text-pink-500 font-bold mt-0.5">Windows</div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-pink-50 dark:bg-pink-950/30 text-pink-600 dark:text-pink-400 p-1 rounded group-hover:bg-pink-100 dark:group-hover:bg-pink-900/50 transition-colors flex-shrink-0">
+                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </div>
+                                </a>
+
+                                <a data-app-id="ios-clashmi" href="https://apps.apple.com/us/app/clash-mi/id6744321968" target="_blank" class="flex items-center justify-between px-1.5 py-1 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-pink-400 dark:hover:border-pink-500/50 transition-all duration-300 shadow-sm group">
+                                    <div class="flex items-center gap-1">
+                                        <svg class="w-4 h-4 drop-shadow-sm text-pink-600 dark:text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <rect x="3" y="7" width="18" height="10" rx="2" stroke-width="2"></rect>
+                                            <rect x="7" y="10" width="10" height="4" rx="1" stroke-width="2"></rect>
+                                        </svg>
+                                        <div class="text-right">
+                                            <div class="font-black text-gray-800 dark:text-zinc-200 text-[9px] truncate">Clash Mi</div>
+                                            <div class="text-[7px] text-pink-600 dark:text-pink-500 font-bold mt-0.5">iOS</div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-pink-50 dark:bg-pink-950/30 text-pink-600 dark:text-pink-400 p-1 rounded group-hover:bg-pink-100 dark:group-hover:bg-pink-900/50 transition-colors flex-shrink-0">
+                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
+                                    </div>
+                                </a>
                             </div>
                         </div>
-                        <div class="bg-pink-50 dark:bg-pink-950/30 text-pink-600 dark:text-pink-400 p-1 rounded group-hover:bg-pink-100 dark:group-hover:bg-pink-900/50 transition-colors flex-shrink-0">
-                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </div>
-                    </a>
-
-                    <a data-app-id="windows-clashverge" href="https://github.com/clash-verge-rev/clash-verge-rev/releases/latest" target="_blank" class="flex items-center justify-between px-1.5 py-1 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-pink-400 dark:hover:border-pink-500/50 transition-all duration-300 shadow-sm group">
-                        <div class="flex items-center gap-1">
-                            <svg class="w-4 h-4 drop-shadow-sm text-pink-600 dark:text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
-                            <div class="text-right">
-                                <div class="font-black text-gray-800 dark:text-zinc-200 text-[9px] truncate">Clash Verge</div>
-                                <div class="text-[7px] text-pink-600 dark:text-pink-500 font-bold mt-0.5">Windows</div>
-                            </div>
-                        </div>
-                        <div class="bg-pink-50 dark:bg-pink-950/30 text-pink-600 dark:text-pink-400 p-1 rounded group-hover:bg-pink-100 dark:group-hover:bg-pink-900/50 transition-colors flex-shrink-0">
-                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </div>
-                    </a>
-
-                    <a data-app-id="ios-clashmi" href="https://apps.apple.com/us/app/clash-mi/id6744321968" target="_blank" class="flex items-center justify-between px-1.5 py-1 bg-white dark:bg-amoled-input border border-gray-200 dark:border-amoled-border rounded-lg hover:border-pink-400 dark:hover:border-pink-500/50 transition-all duration-300 shadow-sm group">
-                        <div class="flex items-center gap-1">
-                            <svg class="w-4 h-4 drop-shadow-sm text-pink-600 dark:text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <rect x="3" y="7" width="18" height="10" rx="2" stroke-width="2"></rect>
-                                <rect x="7" y="10" width="10" height="4" rx="1" stroke-width="2"></rect>
-                            </svg>
-                            <div class="text-right">
-                                <div class="font-black text-gray-800 dark:text-zinc-200 text-[9px] truncate">Clash Mi</div>
-                                <div class="text-[7px] text-pink-600 dark:text-pink-500 font-bold mt-0.5">iOS</div>
-                            </div>
-                        </div>
-                        <div class="bg-pink-50 dark:bg-pink-950/30 text-pink-600 dark:text-pink-400 p-1 rounded group-hover:bg-pink-100 dark:group-hover:bg-pink-900/50 transition-colors flex-shrink-0">
-                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v12m0 0l-3-3m3 3l3-3M4 19h16"></path></svg>
-                        </div>
-                    </a>
+                    </div>
                 </div>
             </div>
         </div>
@@ -357,7 +412,7 @@ VERSION=2.5.3
         <div class="flex items-start gap-1.5 p-1.5 sm:p-2 bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800/60 rounded-lg shadow-sm">
             <svg class="w-3.5 h-3.5 flex-shrink-0 text-orange-600 dark:text-orange-500 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
             <div class="text-[8.5px] sm:text-[9.5px] text-orange-800 dark:text-orange-400 font-bold text-justify leading-tight">
-                <span class="font-black text-orange-700 dark:text-orange-500">هشدار مهم:</span> برای اتصال بی‌نقص کانفیگ‌ها، پنل باید به نسخه <span class="bg-orange-100 dark:bg-orange-900/50 px-1 rounded font-black text-orange-700 dark:text-orange-300 mx-0.5" dir="ltr">2.5.3</span> یا جدیدتر آپدیت شود.
+                <span class="font-black text-orange-700 dark:text-orange-500">هشدار مهم:</span> برای اتصال بی‌نقص کانفیگ‌ها، پنل باید به نسخه <span class="bg-orange-100 dark:bg-orange-900/50 px-1 rounded font-black text-orange-700 dark:text-orange-300 mx-0.5" dir="ltr">2.5.4</span> یا جدیدتر آپدیت شود.
             </div>
         </div>
     </div>

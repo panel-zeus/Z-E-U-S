@@ -1,2 +1,1 @@
-socks5://Shr_Nhv:Shr_Nhv@one-eu.zeus-prx.tokenized.name:1102
-http://NYx:NYx@cdn.x404x.cyou:20008
+http://NYx:NYx@18.119.131.250:40006
