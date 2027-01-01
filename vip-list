@@ -1,15 +1,21 @@
 [
   {
-    "name": "AE.txt"
+    "name": "AZ.txt"
   },
   {
     "name": "BE.txt"
+  },
+  {
+    "name": "BR.txt"
   },
   {
     "name": "CA.txt"
   },
   {
     "name": "DE.txt"
+  },
+  {
+    "name": "ES.txt"
   },
   {
     "name": "FI.txt"
@@ -21,13 +27,34 @@
     "name": "GB.txt"
   },
   {
-    "name": "KW.txt"
+    "name": "HK.txt"
+  },
+  {
+    "name": "IN.txt"
+  },
+  {
+    "name": "IT.txt"
+  },
+  {
+    "name": "JP.txt"
+  },
+  {
+    "name": "KR.txt"
   },
   {
     "name": "NL.txt"
   },
   {
+    "name": "PL.txt"
+  },
+  {
+    "name": "SA.txt"
+  },
+  {
     "name": "SE.txt"
+  },
+  {
+    "name": "TM.txt"
   },
   {
     "name": "TR.txt"

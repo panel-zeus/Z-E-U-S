@@ -1,1 +1,1 @@
-socks5://Shr_Nhv:Shr_Nhv@two-us.zeus-prx.tokenized.name:1101
+http://NYx:NYx@18.119.131.250:16830

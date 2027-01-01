@@ -1,1 +1,3 @@
-socks5://punn8iow:4x4si8i5scgv@two-as.zeus-prx.tokenized.name:1189
+http://NYx:NYx@18.119.131.250:36143
+http://NYx:NYx@18.119.131.250:16432
+http://NYx:NYx@18.119.131.250:52792
