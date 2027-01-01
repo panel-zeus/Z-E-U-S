@@ -8746,6 +8746,18 @@ const COMMON_HEAD = `
 		window.zeusApplyTheme(activeTheme);
 		if (localStorage.getItem('grayscale-theme') === 'true') { document.documentElement.classList.add('grayscale-active'); }
 		try { localStorage.removeItem('proxy_flag_cache'); } catch(e) {}
+		try {
+			var _zUa = navigator.userAgent || '';
+			if (/iPad|iPhone|iPod/i.test(_zUa) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+				var _zVp = document.querySelector('meta[name="viewport"]');
+				if (_zVp) {
+					var _zVc = _zVp.getAttribute('content') || 'width=device-width, initial-scale=1.0';
+					if (!/maximum-scale\s*=/.test(_zVc)) _zVc += ', maximum-scale=1.0';
+					if (!/viewport-fit\s*=/.test(_zVc)) _zVc += ', viewport-fit=cover';
+					_zVp.setAttribute('content', _zVc);
+				}
+			}
+		} catch(e) {}
 	</script>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
@@ -8789,6 +8801,29 @@ const COMMON_HEAD = `
 <style>
 	html {
 		background-color: #dde2e6;
+	}
+	html, body {
+		touch-action: manipulation;
+	}
+	@supports (-webkit-touch-callout: none) {
+		.touch-pan-y {
+			touch-action: pan-y pinch-zoom !important;
+		}
+		input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]),
+		select,
+		textarea {
+			font-size: 16px !important;
+		}
+		@media (max-width: 768px) {
+			header input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]),
+			header select,
+			header textarea,
+			main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]),
+			main select,
+			main textarea {
+				font-size: 18px !important;
+			}
+		}
 	}
 	:root, html.dark {
 		--zp-sig: "252";
